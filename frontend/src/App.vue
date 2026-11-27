@@ -4,12 +4,15 @@ import { Label } from '@/components/ui/label'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   Sheet,
+  SheetClose,
   SheetContent,
+  SheetDescription,
+  SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
 import { useColorMode } from '@vueuse/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { CloudUpload, Files, FolderOpen, FolderPlus, Folders, History, Images, ListChecks, Settings, Star, UserPlus } from '@lucide/vue'
+import { CloudUpload, Files, FolderOpen, FolderPlus, Folders, History, Images, ListChecks, Settings, Star, UserPlus, X } from '@lucide/vue'
 import DebugLogButton from './components/DebugLogButton.vue'
 import { ConfigManager } from '../bindings/app/backend'
 import { Dialogs, Events } from '@wailsio/runtime'
@@ -1255,7 +1258,18 @@ onUnmounted(() => {
                     <Settings class="size-4" />
                   </Button>
                 </SheetTrigger>
-                <SheetContent side="bottom" class="max-h-screen overflow-y-auto pb-16">
+                <SheetContent side="bottom" class="max-h-screen gap-0 overflow-y-auto pb-16">
+                  <div class="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-background/95 px-4 py-3 backdrop-blur">
+                    <div class="min-w-0">
+                      <SheetTitle class="text-base font-semibold">Settings</SheetTitle>
+                      <SheetDescription class="text-xs text-muted-foreground">Changes save automatically.</SheetDescription>
+                    </div>
+                    <SheetClose as-child>
+                      <Button variant="ghost" size="icon" aria-label="Close settings" title="Close (Esc)">
+                        <X class="size-5" />
+                      </Button>
+                    </SheetClose>
+                  </div>
                   <TooltipProvider disable-hoverable-content>
                     <SettingsPanel @background-changed="refreshAppBackground" />
                   </TooltipProvider>
