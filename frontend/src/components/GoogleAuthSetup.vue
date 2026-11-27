@@ -2,15 +2,16 @@
 import { ref, watch } from 'vue'
 import { Browser } from '@wailsio/runtime'
 import { toast } from 'vue-sonner'
-import { ChevronDown, ExternalLink } from '@lucide/vue'
+import { ChevronRight, ExternalLink, X } from '@lucide/vue'
 import { ConfigManager } from '../../bindings/app/backend'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   Sheet,
+  SheetClose,
   SheetContent,
-  SheetHeader,
+  SheetDescription,
   SheetTitle,
 } from '@/components/ui/sheet'
 
@@ -93,86 +94,81 @@ async function addRawCredential() {
   <Sheet v-model:open="isOpen">
     <SheetContent
       side="bottom"
-      class="max-h-[92vh] overflow-y-auto"
+      class="max-h-[92vh] gap-0 overflow-y-auto"
       style="--wails-draggable: none"
     >
-      <div class="mx-auto flex w-full max-w-sm flex-col px-5 pt-1 pb-6">
-        <SheetHeader class="gap-0 px-0 pb-4 text-center">
-          <SheetTitle>Connect Google Photos</SheetTitle>
-        </SheetHeader>
-
-        <div class="flex flex-col gap-4">
-          <!-- Step 1: open sign-in -->
-          <div class="flex flex-col gap-2">
-            <p class="flex items-center gap-2 text-sm font-medium select-none">
-              <span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs">1</span>
-              Open the Google sign-in page
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              class="cursor-pointer select-none"
-              :disabled="isConnecting"
-              @click="openEmbeddedSetup"
-            >
-              <ExternalLink class="size-4" />
-              Open sign-in
-            </Button>
-            <ol class="list-decimal space-y-1 rounded-lg border bg-muted/30 py-2.5 pr-3 pl-7 text-xs leading-snug text-muted-foreground">
-              <li>
-                Sign in, then click <span class="text-foreground">I agree</span>. The page may hang on a spinner. That's fine.
-              </li>
-              <li>Open DevTools, then Application or Storage → Cookies → accounts.google.com.</li>
-              <li>Copy the <code class="text-foreground">oauth_token</code> cookie's value.</li>
-            </ol>
-          </div>
-
-          <!-- Step 2: paste token -->
-          <div class="flex flex-col gap-2">
-            <Label
-              for="google-oauth-token"
-              class="flex items-center gap-2 text-sm font-medium"
-            >
-              <span class="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs">2</span>
-              Paste the oauth_token value
-            </Label>
-            <Input
-              id="google-oauth-token"
-              v-model="oauthToken"
-              type="password"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="Paste the cookie value"
-              :disabled="isConnecting"
-              @keydown.enter="connectAccount"
-            />
-            <Button
-              type="button"
-              class="cursor-pointer select-none"
-              :disabled="!oauthToken.trim() || isConnecting"
-              @click="connectAccount"
-            >
-              {{ isConnecting ? 'Connecting...' : 'Connect account' }}
-            </Button>
-          </div>
+      <div class="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-background/95 px-4 py-3 backdrop-blur">
+        <div class="min-w-0">
+          <SheetTitle class="text-base font-semibold">Connect Google Photos</SheetTitle>
+          <SheetDescription class="text-xs text-muted-foreground">Two steps: sign in, then paste a token.</SheetDescription>
         </div>
+        <SheetClose as-child>
+          <Button variant="ghost" size="icon" aria-label="Close" title="Close (Esc)">
+            <X class="size-5" />
+          </Button>
+        </SheetClose>
+      </div>
 
-        <div class="mt-4 border-t pt-3">
-          <button
+      <div class="mx-auto flex w-full max-w-md flex-col gap-3 px-5 pt-4 pb-6">
+        <!-- Step 1: open sign-in -->
+        <section class="flex flex-col gap-3 rounded-xl border p-4" aria-labelledby="auth-step-1">
+          <h3 id="auth-step-1" class="flex items-center gap-2 text-sm font-semibold select-none">
+            <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs text-primary">1</span>
+            Sign in to Google
+          </h3>
+          <Button
             type="button"
-            class="flex w-full items-center gap-1 text-xs text-muted-foreground select-none hover:text-foreground"
-            @click="showAdvanced = !showAdvanced"
+            variant="outline"
+            class="cursor-pointer select-none"
+            :disabled="isConnecting"
+            @click="openEmbeddedSetup"
           >
-            <ChevronDown
-              class="size-3.5 transition-transform"
-              :class="showAdvanced && 'rotate-180'"
-            />
+            <ExternalLink class="size-4" />
+            Open sign-in page
+          </Button>
+          <ol class="list-decimal space-y-1.5 pl-5 text-xs leading-snug text-muted-foreground">
+            <li>
+              Sign in, then click <span class="text-foreground">I agree</span>. The page may hang on a spinner. That's fine.
+            </li>
+            <li>Open DevTools (F12), then Application or Storage → Cookies → accounts.google.com.</li>
+            <li>Copy the value of the <code class="rounded bg-muted px-1 text-foreground">oauth_token</code> cookie.</li>
+          </ol>
+        </section>
+
+        <!-- Step 2: paste token -->
+        <section class="flex flex-col gap-3 rounded-xl border p-4" aria-labelledby="auth-step-2">
+          <h3 id="auth-step-2" class="flex items-center gap-2 text-sm font-semibold select-none">
+            <span class="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs text-primary">2</span>
+            Paste the token
+          </h3>
+          <Label for="google-oauth-token" class="sr-only">oauth_token value</Label>
+          <Input
+            id="google-oauth-token"
+            v-model="oauthToken"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Paste the oauth_token value"
+            :disabled="isConnecting"
+            @keydown.enter="connectAccount"
+          />
+          <Button
+            type="button"
+            class="cursor-pointer select-none"
+            :disabled="!oauthToken.trim() || isConnecting"
+            @click="connectAccount"
+          >
+            {{ isConnecting ? 'Connecting…' : 'Connect account' }}
+          </Button>
+        </section>
+
+        <details class="group rounded-xl border p-4" :open="showAdvanced" @toggle="showAdvanced = ($event.target as HTMLDetailsElement).open">
+          <summary class="flex cursor-pointer list-none items-center gap-2 text-xs text-muted-foreground select-none hover:text-foreground [&::-webkit-details-marker]:hidden">
+            <ChevronRight class="size-3.5 transition-transform group-open:rotate-90" aria-hidden="true" />
             Paste a captured credential instead
-          </button>
-          <div
-            v-if="showAdvanced"
-            class="mt-3 flex flex-col gap-2"
-          >
+          </summary>
+          <div class="mt-3 flex flex-col gap-2">
+            <Label for="google-raw-credential" class="sr-only">Captured credential</Label>
             <Input
               id="google-raw-credential"
               v-model="rawCredential"
@@ -190,10 +186,10 @@ async function addRawCredential() {
               :disabled="!rawCredential.trim() || isAddingRawCredential"
               @click="addRawCredential"
             >
-              {{ isAddingRawCredential ? 'Adding...' : 'Add credential' }}
+              {{ isAddingRawCredential ? 'Adding…' : 'Add credential' }}
             </Button>
           </div>
-        </div>
+        </details>
       </div>
       <div class="h-14 shrink-0" aria-hidden="true" />
       <slot />
