@@ -275,6 +275,10 @@ const dropSavedAlbums = computed<ShortcutAlbum[]>(() => homeSavedAlbums.value
   .map(album => ({ kind: 'saved', albumId: album.albumId, albumName: album.albumName || 'Saved album' })))
 const hasMoreRecentAlbums = computed(() => homeRecentAlbums.value.length > dropRecentAlbums.value.length)
 const hasMoreSavedAlbums = computed(() => homeSavedAlbums.value.length > dropRecentAlbums.value.filter(album => homeSavedAlbums.value.some(saved => saved.albumId === album.albumId)).length + dropSavedAlbums.value.length)
+const dropAlbumGroups = computed(() => [
+  { key: 'recent', title: 'Drop onto a recent album', icon: History, albums: dropRecentAlbums.value, hasMore: hasMoreRecentAlbums.value, moreZone: 'recent-album', emptyText: 'Albums you upload to appear here.' },
+  { key: 'saved', title: 'Drop onto a saved album', icon: Star, albums: dropSavedAlbums.value, hasMore: hasMoreSavedAlbums.value, moreZone: 'saved-album', emptyText: 'Save an album to drop onto it here.' },
+])
 
 function shortcutKey(album: ShortcutAlbum) {
   return `${album.kind}:${album.albumId}`
@@ -763,70 +767,68 @@ onUnmounted(() => {
     <!-- Drop zones shown when dragging files -->
     <div
       v-if="!uploadState.isUploading && !uploadState.completionVisible && isDraggingFiles && options.length > 0 && !showAlbumInput && !controlsBusy && !isAccountSetupOpen && !isAlbumHistoryOpen && !isUploadRecordsOpen && !isRecentAlbumScreen && !isSavedAlbumScreen"
-      class="flex h-screen w-screen flex-col gap-4 p-6 select-none"
+      class="flex h-screen w-screen flex-col justify-center gap-6 overflow-y-auto p-6 select-none"
       style="--wails-draggable: none"
     >
-      <div class="grid min-h-40 flex-1 grid-cols-[2fr_1fr_1fr] gap-3">
-        <div
-          v-for="option in uploadModes"
-          :key="option.value"
-          data-file-drop-target
-          :data-drop-zone="option.value"
-          class="drop-zone flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center transition-all duration-200"
-          :class="uploadMode === option.value ? 'border-primary bg-primary/10' : 'border-muted-foreground/50'"
+      <section class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Upload as</h3>
+        <div class="grid h-40 grid-cols-3 gap-3">
+          <div
+            v-for="option in uploadModes"
+            :key="option.value"
+            data-file-drop-target
+            :data-drop-zone="option.value"
+            class="drop-zone flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center transition-all duration-200"
+            :class="uploadMode === option.value ? 'border-primary bg-primary/10' : 'border-muted-foreground/50'"
+          >
+            <component :is="modeIcons[option.value]" class="mb-1 size-6 text-muted-foreground" aria-hidden="true" />
+            <h2 class="text-lg font-semibold">{{ option.title }}</h2>
+            <p class="text-sm text-muted-foreground">{{ option.description }}</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="grid grid-cols-2 gap-4">
+        <section
+          v-for="group in dropAlbumGroups"
+          :key="group.key"
+          class="flex flex-col gap-2"
         >
-          <component :is="modeIcons[option.value]" class="mb-1 size-6 text-muted-foreground" aria-hidden="true" />
-          <h2 class="text-lg font-semibold">{{ option.title }}</h2>
-          <p class="text-sm text-muted-foreground">{{ option.description }}</p>
-        </div>
-      </div>
-
-      <div v-if="dropRecentAlbums.length" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Or drop onto a recent album</h3>
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
+          <h3 class="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            <component :is="group.icon" class="size-3.5" aria-hidden="true" />
+            {{ group.title }}
+          </h3>
           <div
-            v-for="album in dropRecentAlbums"
-            :key="album.albumId"
-            data-file-drop-target
-            :data-drop-zone="`album:${album.albumId}`"
-            class="drop-zone flex min-h-14 min-w-0 items-center gap-2 rounded-lg border-2 border-dashed border-muted-foreground/50 px-3 transition-all duration-200"
+            v-if="group.albums.length"
+            class="grid auto-rows-[7rem] grid-cols-2 gap-3"
           >
-            <History class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <p class="min-w-0 truncate text-sm font-medium">{{ album.albumName }}</p>
+            <div
+              v-for="album in group.albums"
+              :key="album.albumId"
+              data-file-drop-target
+              :data-drop-zone="`album:${album.albumId}`"
+              class="drop-zone flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/50 p-3 text-center transition-all duration-200"
+            >
+              <component :is="group.icon" class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <p class="line-clamp-2 max-w-full text-base font-semibold break-words">{{ album.albumName }}</p>
+            </div>
+            <div
+              v-if="group.hasMore"
+              data-file-drop-target
+              :data-drop-zone="group.moreZone"
+              class="drop-zone flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-muted-foreground/30 p-3 text-center transition-all duration-200"
+            >
+              <p class="text-sm font-medium">More {{ group.key }} albums</p>
+              <p class="text-xs text-muted-foreground">Drop, then pick one</p>
+            </div>
           </div>
           <div
-            v-if="hasMoreRecentAlbums"
-            data-file-drop-target
-            data-drop-zone="recent-album"
-            class="drop-zone flex min-h-14 items-center justify-center rounded-lg border-2 border-muted-foreground/30 px-3 transition-all duration-200"
+            v-else
+            class="flex h-[15.5rem] items-center justify-center rounded-xl border border-dashed border-muted-foreground/30 p-4 text-center text-sm text-muted-foreground"
           >
-            <p class="text-sm text-muted-foreground">More recent albums…</p>
+            {{ group.emptyText }}
           </div>
-        </div>
-      </div>
-
-      <div v-if="dropSavedAlbums.length" class="flex flex-col gap-2">
-        <h3 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Or drop onto a saved album</h3>
-        <div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
-          <div
-            v-for="album in dropSavedAlbums"
-            :key="album.albumId"
-            data-file-drop-target
-            :data-drop-zone="`album:${album.albumId}`"
-            class="drop-zone flex min-h-14 min-w-0 items-center gap-2 rounded-lg border-2 border-dashed border-muted-foreground/50 px-3 transition-all duration-200"
-          >
-            <Star class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <p class="min-w-0 truncate text-sm font-medium">{{ album.albumName }}</p>
-          </div>
-          <div
-            v-if="hasMoreSavedAlbums"
-            data-file-drop-target
-            data-drop-zone="saved-album"
-            class="drop-zone flex min-h-14 items-center justify-center rounded-lg border-2 border-muted-foreground/30 px-3 transition-all duration-200"
-          >
-            <p class="text-sm text-muted-foreground">More saved albums…</p>
-          </div>
-        </div>
+        </section>
       </div>
 
       <p class="text-center text-sm text-muted-foreground">
