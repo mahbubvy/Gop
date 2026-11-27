@@ -22,6 +22,7 @@ import Upload from './Upload.vue'
 import UploadComplete from './UploadComplete.vue'
 import AlbumHistory from './AlbumHistory.vue'
 import SavedAlbums from './SavedAlbums.vue'
+import AlbumTabs, { type AlbumTab } from './components/AlbumTabs.vue'
 import UploadRecords from './UploadRecords.vue'
 import { uploadManager } from './utils/UploadManager'
 import { uploadModes, useUploadSelection } from './utils/uploadSelection'
@@ -159,9 +160,11 @@ const showAlbumInput = computed(() => pendingFiles.value.length > 0)
 const controlsBusy = computed(() => selectionBusy.value || selection.starting.value || !!removingAccount.value || isExtractingTokenBinding.value || isLoadingRecentAlbums.value || isManagingAvatar.value)
 const sourceNames = computed(() => selection.previewFolders.value.map(path => ({ path, name: path.split(/[\\/]/).filter(Boolean).pop() || path })))
 // Register after all screen dependencies exist: watch evaluates its source now.
-watch(currentScreen, async () => {
+const albumScreens = ['recent-albums', 'saved-albums', 'album-history']
+watch(currentScreen, async (screen, previous) => {
   await nextTick()
   if (isSettingsOpen.value || isAccountSetupOpen.value) return
+  if (albumScreens.includes(screen) && albumScreens.includes(previous)) return
   const albumInput = document.getElementById('album-input')
   if (albumInput) {
     albumInput.focus({ preventScroll: true })
@@ -516,6 +519,50 @@ async function openSavedAlbums(entryMode: RecentAlbumEntryMode = 'normal', sourc
   pendingSavedSources.value = [...sources]
   isSavedAlbumScreen.value = true
 }
+
+// Albums screen: one header with tabs over the existing recent, saved and history screens.
+const albumQuery = ref('')
+const albumDragDrop = computed(() => (isRecentAlbumScreen.value && recentAlbumEntryMode.value === 'drag-drop') || (isSavedAlbumScreen.value && savedAlbumEntryMode.value === 'drag-drop'))
+const visibleRecentAlbums = computed(() => {
+  const needle = albumQuery.value.trim().toLowerCase()
+  if (!needle) return recentAlbums.value
+  return recentAlbums.value.filter(album => recentAlbumLabel(album).toLowerCase().includes(needle))
+})
+
+function recentAlbumLabel(album: RecentAlbum) {
+  return savedAlbums.value.find(item => item.albumId === album.albumId)?.albumName || album.albumName || 'Saved album'
+}
+
+async function switchAlbumTab(tab: AlbumTab) {
+  if (selectionBusy.value) return
+  // Files waiting from a drop travel with the user between Recent and Saved.
+  const entryMode: RecentAlbumEntryMode = albumDragDrop.value ? 'drag-drop' : 'normal'
+  const sources = isRecentAlbumScreen.value ? [...pendingRecentSources.value] : isSavedAlbumScreen.value ? [...pendingSavedSources.value] : []
+  if (tab === 'history') {
+    closeRecentAlbums()
+    closeSavedAlbums()
+    isAlbumHistoryOpen.value = true
+    return
+  }
+  isAlbumHistoryOpen.value = false
+  if (tab === 'saved') {
+    await openSavedAlbums(entryMode, sources)
+  } else {
+    closeSavedAlbums()
+    await openRecentAlbums(entryMode, sources)
+  }
+}
+
+function closeAlbumScreens() {
+  if (selectionBusy.value) return
+  isAlbumHistoryOpen.value = false
+  closeSavedAlbums()
+  closeRecentAlbums()
+}
+
+watch(currentScreen, screen => {
+  if (!albumScreens.includes(screen)) albumQuery.value = ''
+})
 
 function closeRecentAlbums() {
   if (selectionBusy.value) return
@@ -1060,11 +1107,26 @@ onUnmounted(() => {
         </template>
 
         <template v-else-if="isAlbumHistoryOpen">
-          <AlbumHistory :account="selectedOption" @back="isAlbumHistoryOpen = false" />
+          <div class="flex w-full max-w-2xl flex-col">
+            <AlbumTabs v-model:query="albumQuery" active="history" :account="selectedOption" @back="closeAlbumScreens" @switch="switchAlbumTab" />
+            <AlbumHistory :account="selectedOption" :query="albumQuery" />
+          </div>
         </template>
 
         <template v-else-if="isSavedAlbumScreen">
+          <div class="flex w-full max-w-2xl flex-col">
+          <AlbumTabs
+            v-model:query="albumQuery"
+            active="saved"
+            :account="selectedOption"
+            :disabled="selectionBusy"
+            :show-history="!albumDragDrop"
+            @back="closeAlbumScreens"
+            @switch="switchAlbumTab"
+          />
+          <p v-if="albumDragDrop" class="mt-3 rounded-md bg-primary/10 px-3 py-2 text-sm">{{ pendingSavedSources.length }} file(s) or folder(s) ready. Choose an album to start.</p>
           <SavedAlbums
+            :query="albumQuery"
             :account="selectedOption"
             :selected-album-id="selectedSavedAlbum?.albumId || ''"
             :drag-drop="savedAlbumEntryMode === 'drag-drop'"
@@ -1073,24 +1135,34 @@ onUnmounted(() => {
             @select="selectSavedAlbum"
             @choose="chooseForSavedAlbum"
           />
+          </div>
         </template>
 
         <template v-else-if="isRecentAlbumScreen">
-          <div class="flex w-full max-w-2xl flex-col items-center gap-4 pt-8" style="--wails-draggable: none">
-            <div class="text-center">
-              <h1 class="text-xl font-semibold select-none">Recent albums</h1>
-              <p class="mt-1 text-xs text-muted-foreground break-all">{{ selectedOption }}</p>
-              <p class="mt-1 text-sm text-muted-foreground">
-                {{ recentAlbumEntryMode === 'drag-drop' ? `${pendingRecentSources.length} file(s) or folder(s) ready. Choose an album to start.` : 'Choose an album, then choose files or a folder.' }}
-              </p>
-            </div>
+          <div class="flex w-full max-w-2xl flex-col gap-4 pb-16" style="--wails-draggable: none">
+            <AlbumTabs
+              v-model:query="albumQuery"
+              active="recent"
+              :account="selectedOption"
+              :disabled="selectionBusy"
+              :show-history="!albumDragDrop"
+              @back="closeAlbumScreens"
+              @switch="switchAlbumTab"
+            />
+            <p
+              class="text-sm"
+              :class="recentAlbumEntryMode === 'drag-drop' ? 'rounded-md bg-primary/10 px-3 py-2' : 'text-muted-foreground'"
+            >
+              {{ recentAlbumEntryMode === 'drag-drop' ? `${pendingRecentSources.length} file(s) or folder(s) ready. Choose an album to start.` : 'Choose an album, then choose files or a folder.' }}
+            </p>
 
-            <div v-if="!recentAlbums.length" class="w-full max-w-md rounded-lg border p-5 text-center">
+            <div v-if="!recentAlbums.length" class="w-full rounded-lg border p-5 text-center">
               <p class="font-medium">No recent albums yet</p>
               <p class="mt-1 text-sm text-muted-foreground">Albums you successfully upload to will appear here for quick access.</p>
             </div>
-            <div v-else class="w-full max-w-md space-y-2">
-              <div v-for="album in recentAlbums" :key="album.albumId" class="flex items-center gap-2 rounded-lg border p-2">
+            <p v-else-if="!visibleRecentAlbums.length" class="rounded-lg border p-4 text-sm text-muted-foreground">No recent albums match “{{ albumQuery }}”.</p>
+            <div v-else class="w-full space-y-2">
+              <div v-for="album in visibleRecentAlbums" :key="album.albumId" class="flex items-center gap-2 rounded-lg border p-2">
                 <button
                   type="button"
                   class="flex min-w-0 flex-1 items-center justify-between gap-3 rounded px-1 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -1098,7 +1170,7 @@ onUnmounted(() => {
                   :disabled="selectionBusy"
                   @click="selectRecentAlbum(album)"
                 >
-                  <span class="min-w-0 break-all text-sm font-medium">{{ savedAlbums.find(item => item.albumId === album.albumId)?.albumName || album.albumName || 'Saved album' }}</span>
+                  <span class="min-w-0 break-all text-sm font-medium">{{ recentAlbumLabel(album) }}</span>
                   <span class="shrink-0 text-xs text-muted-foreground">Use</span>
                 </button>
                 <Button
@@ -1112,11 +1184,10 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div v-if="selectedRecentAlbum && recentAlbumEntryMode === 'normal'" class="grid w-full max-w-md grid-cols-2 gap-2">
+            <div v-if="selectedRecentAlbum && recentAlbumEntryMode === 'normal'" class="grid w-full grid-cols-2 gap-2">
               <Button :disabled="selectionBusy" @click="chooseForRecentAlbum('files')"><Files class="size-4" />Choose files</Button>
               <Button variant="outline" :disabled="selectionBusy" @click="chooseForRecentAlbum('folder')"><FolderOpen class="size-4" />Choose folder</Button>
             </div>
-            <Button variant="outline" :disabled="selectionBusy" @click="closeRecentAlbums">Back to Home</Button>
           </div>
         </template>
 

@@ -6,11 +6,12 @@ import Button from './components/ui/button/Button.vue'
 import { Input } from './components/ui/input'
 import { savedAlbumsExport, sortSavedAlbums, type SavedAlbum, type SavedAlbumSort } from './utils/savedAlbums'
 
-defineProps<{
+const props = defineProps<{
   account: string
   selectedAlbumId: string
   dragDrop: boolean
   busy: boolean
+  query?: string
 }>()
 
 const emit = defineEmits<{
@@ -22,6 +23,11 @@ const emit = defineEmits<{
 const albums = ref<SavedAlbum[]>([])
 const sortBy = ref<SavedAlbumSort>('added')
 const sortedAlbums = computed(() => sortSavedAlbums(albums.value, sortBy.value))
+const visibleAlbums = computed(() => {
+  const needle = (props.query || '').trim().toLowerCase()
+  if (!needle) return sortedAlbums.value
+  return sortedAlbums.value.filter(album => album.albumName.toLowerCase().includes(needle) || album.albumId.toLowerCase().includes(needle))
+})
 const selected = ref<SavedAlbum | null>(null)
 const newAlbumId = ref('')
 const newAlbumName = ref('')
@@ -136,13 +142,8 @@ onMounted(load)
 </script>
 
 <template>
-  <section class="w-full max-w-2xl space-y-4 pt-6 pb-16" style="--wails-draggable: none">
-    <div class="flex items-center justify-between gap-3">
-      <h1 class="text-xl font-semibold">Saved Albums</h1>
-      <Button variant="outline" :disabled="busy || saving" @click="emit('back')">Back to Home</Button>
-    </div>
-    <p class="break-all text-xs text-muted-foreground">{{ account }} · Saved on this PC</p>
-    <p class="text-sm text-muted-foreground">Saved albums stay here until you remove them. Their names are local labels; uploads use the album ID.</p>
+  <section class="w-full space-y-4 pt-4 pb-16" style="--wails-draggable: none" aria-label="Saved albums">
+    <p class="text-sm text-muted-foreground">Saved on this PC until you remove them. Names are local labels; uploads use the album ID.</p>
     <p v-if="error" role="alert" class="text-sm text-destructive">{{ error }}</p>
     <p
       v-if="notice"
@@ -151,16 +152,22 @@ onMounted(load)
     >
       {{ notice }}
     </p>
-    <form class="space-y-2 rounded-lg border p-3" @submit.prevent="add">
-      <label for="saved-album-id" class="block text-sm font-medium">Album identifier</label>
-      <Input id="saved-album-id" v-model="newAlbumId" placeholder="AF1Qip…" :disabled="saving || busy" autocomplete="off" />
-      <label for="saved-album-name" class="block text-sm font-medium">Display name</label>
-      <Input id="saved-album-name" v-model="newAlbumName" placeholder="e.g. Family photos" :disabled="saving || busy" autocomplete="off" />
-      <Button type="submit" :disabled="saving || busy || !newAlbumId.trim() || !newAlbumName.trim()">Save album</Button>
-    </form>
+    <details class="group rounded-lg border p-3" :open="!albums.length && !loading">
+      <summary class="cursor-pointer text-sm font-medium">Add an album by ID</summary>
+      <form class="mt-3 space-y-2" @submit.prevent="add">
+        <label for="saved-album-id" class="block text-sm font-medium">Album identifier</label>
+        <Input id="saved-album-id" v-model="newAlbumId" placeholder="AF1Qip…" :disabled="saving || busy" autocomplete="off" />
+        <label for="saved-album-name" class="block text-sm font-medium">Display name</label>
+        <Input id="saved-album-name" v-model="newAlbumName" placeholder="e.g. Family photos" :disabled="saving || busy" autocomplete="off" />
+        <Button type="submit" :disabled="saving || busy || !newAlbumId.trim() || !newAlbumName.trim()">Save album</Button>
+      </form>
+    </details>
     <p v-if="loading" role="status" class="text-sm text-muted-foreground">Loading saved albums…</p>
     <p v-else-if="!albums.length && !error" role="status" class="rounded-lg border p-4 text-sm text-muted-foreground">
-      No saved albums yet. Add an album ID above, or save one from Recent Albums.
+      No saved albums yet. Add an album ID above, or save one from the Recent tab.
+    </p>
+    <p v-else-if="albums.length && !visibleAlbums.length" role="status" class="rounded-lg border p-4 text-sm text-muted-foreground">
+      No saved albums match “{{ query }}”.
     </p>
 
     <div
@@ -189,7 +196,7 @@ onMounted(load)
     </div>
 
     <div
-      v-for="album in sortedAlbums"
+      v-for="album in visibleAlbums"
       :key="album.albumId"
       class="space-y-2 rounded-lg border p-3 transition-colors"
       :class="selectedAlbumId === album.albumId ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40' : 'border-border'"
