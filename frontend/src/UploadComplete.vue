@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, CheckCircle2, ClipboardCheck, FolderPlus, Home, AlertTriangle } from '@lucide/vue'
+import { ArrowLeft, CheckCircle2, ClipboardCheck, Copy, FileText, FolderPlus, Home, AlertTriangle } from '@lucide/vue'
+import { Clipboard } from '@wailsio/runtime'
 import Button from './components/ui/button/Button.vue'
 import { uploadManager } from './utils/UploadManager'
+import { lastUploadLog } from './utils/uploadLogWriter'
 import { resultHeading, mediaLabel, uploadedFileName } from './utils/uploadPresentation'
 
 defineProps<{ account: string }>()
 
 const { state } = uploadManager
 const copyButtonText = ref('Copy results as JSON')
+const copiedLogPath = ref('')
+const showLogInfo = computed(() => lastUploadLog.finishedAt === state.finishedAt && (lastUploadLog.written.length || lastUploadLog.failed.length || lastUploadLog.skippedReason))
+
+async function copyLogPath(path: string) {
+  try {
+    await Clipboard.SetText(path)
+    copiedLogPath.value = path
+    window.setTimeout(() => { if (copiedLogPath.value === path) copiedLogPath.value = '' }, 1600)
+  } catch {
+    copiedLogPath.value = ''
+  }
+}
 
 const hasIssues = computed(() => state.results.fail.length > 0 || state.albumErrors.length > 0)
 const heading = computed(() => resultHeading(state.cancelRequested, state.results.success.length, state.results.fail.length, state.albumErrors.length, state.results.skipped.length))
@@ -82,6 +96,16 @@ async function copyResults() {
             <strong class="block text-base tabular-nums">{{ tile.value }}</strong><span class="text-muted-foreground">{{ tile.label }}</span>
           </div>
         </div>
+      </section>
+
+      <section v-if="showLogInfo" class="space-y-2 rounded-xl border p-4" aria-labelledby="upload-log-heading">
+        <h2 id="upload-log-heading" class="flex items-center gap-2 font-semibold"><FileText class="size-4 text-primary" aria-hidden="true" />Upload log</h2>
+        <div v-for="path in lastUploadLog.written" :key="path" class="flex items-center gap-2 rounded-md bg-muted/50 px-3 py-2">
+          <span class="min-w-0 flex-1 truncate text-sm" :title="path">{{ path }}</span>
+          <Button variant="ghost" size="sm" class="shrink-0" @click="copyLogPath(path)"><Copy class="size-4" />{{ copiedLogPath === path ? 'Copied' : 'Copy path' }}</Button>
+        </div>
+        <p v-for="path in lastUploadLog.failed" :key="`failed-${path}`" class="break-all text-sm text-amber-600 dark:text-amber-300">Could not save {{ path }}. The folder may be read-only.</p>
+        <p v-if="lastUploadLog.skippedReason" class="text-sm text-muted-foreground">{{ lastUploadLog.skippedReason }}</p>
       </section>
 
       <section v-if="successfulFiles.length" class="rounded-xl border p-4">

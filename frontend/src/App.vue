@@ -28,6 +28,7 @@ import SavedAlbums from './SavedAlbums.vue'
 import AlbumTabs, { type AlbumTab } from './components/AlbumTabs.vue'
 import UploadRecords from './UploadRecords.vue'
 import { uploadManager } from './utils/UploadManager'
+import { writeUploadLogs } from './utils/uploadLogWriter'
 import { uploadModes, useUploadSelection } from './utils/uploadSelection'
 import { findAlbumByName, findAlbumDisplayName, isAlbumIdentifier, type KnownAlbum } from './utils/albumDisplayName'
 import { errorCategory, safeName } from './utils/debugLog'
@@ -263,6 +264,28 @@ async function loadHomeAlbums() {
 watch(currentScreen, screen => {
   if (screen === 'home') void loadHomeAlbums()
   else openShortcutKey.value = ''
+})
+
+// Each finished or cancelled upload leaves a gph-u.log in the uploaded folder(s).
+watch(() => uploadState.finishedAt, finishedAt => {
+  if (!finishedAt) return
+  const { results } = uploadState
+  void writeUploadLogs({
+    account: selectedOption.value,
+    finishedAt,
+    cancelled: uploadState.cancelRequested,
+    workPaths: [...uploadState.workPaths],
+    totalFiles: uploadState.totalFiles,
+    success: results.success.map(file => ({ path: file.path })),
+    fail: [...results.fail],
+    cancelledPaths: [...results.cancelled],
+    skipped: results.skipped.map(skip => ({ paths: [...skip.paths], code: skip.code, reason: skip.reason })),
+    albumName: uploadState.albumName,
+    albumDisplayName: uploadState.albumDisplayName,
+    albumAutoMode: uploadState.albumAutoMode,
+    autoAlbumFolders: [...uploadState.autoAlbumFolders],
+    albumErrors: uploadState.albumErrors.map(error => ({ ...error })),
+  })
 })
 
 function shortcutName(albumId: string, fallback: string) {

@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import Button from './components/ui/button/Button.vue'
 import { ChevronRight } from '@lucide/vue'
+import { setUploadLogEnabled, uploadLogEnabled } from './utils/uploadLogWriter'
 
 import {
     NumberField,
@@ -273,6 +274,13 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
           <p class="text-xs text-muted-foreground">{{ row.hint }}</p>
         </div>
         <Switch :id="row.id" v-model="settings[row.key]" />
+      </div>
+      <div class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <Label for="upload-log" class="cursor-pointer">Save an upload log in the folder</Label>
+          <p class="text-xs text-muted-foreground">Writes gph-u.log listing uploaded and not-uploaded files, with their album. Newest upload on top.</p>
+        </div>
+        <Switch id="upload-log" :model-value="uploadLogEnabled" @update:model-value="setUploadLogEnabled" />
       </div>
     </section>
 
