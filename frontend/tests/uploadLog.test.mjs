@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buildUploadLogEntries, logFilePath, logFolderFor, mergeLogHistory, renderLogFile } from '../src/utils/uploadLog.ts'
+import { buildUploadLogEntries, logFilePath, logFolderFor, maskAccount, mergeLogHistory, renderLogFile } from '../src/utils/uploadLog.ts'
+
+test('the log header masks the account email', () => {
+  assert.equal(maskAccount('milton.photos@gmail.com'), 'mil********ail.com')
+  assert.equal(maskAccount('a@b.co'), 'a********')
+  const text = buildUploadLogEntries({
+    account: 'milton.photos@gmail.com', finishedAt: 0, cancelled: false, workPaths: ['C:\\P'], totalFiles: 1,
+    success: [{ path: 'C:\\P\\a.jpg' }], fail: [], cancelledPaths: [], skipped: [],
+    albumName: '', albumDisplayName: '', albumAutoMode: false, autoAlbumFolders: [], albumErrors: [],
+  }).get('C:\\P')
+  assert.match(text, /· mil\*{8}ail\.com ===/)
+  assert.doesNotMatch(text, /milton\.photos@gmail\.com/)
+})
 
 const base = {
   account: 'you@gmail.com',

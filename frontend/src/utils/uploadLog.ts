@@ -79,6 +79,13 @@ function failureLine(entry: string): { path: string; note: string } {
   return { path: restore(match[1]), note: `failed: ${message.length > 80 ? `${message.slice(0, 77)}…` : message}` }
 }
 
+// The log sits in a shared folder, so the account is masked: first 3 + ******** + last 7.
+export function maskAccount(account: string): string {
+  const value = account.trim()
+  if (value.length <= 10) return value ? `${value[0]}********` : ''
+  return `${value.slice(0, 3)}********${value.slice(-7)}`
+}
+
 function formatTime(timestamp: number) {
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
@@ -122,7 +129,7 @@ export function buildUploadLogEntries(snapshot: UploadLogSnapshot): Map<string, 
     const status = snapshot.cancelled ? 'INTERRUPTED (cancelled)' : missed.length || notStarted ? 'Finished with issues' : 'Finished'
     const extra = notStarted ? `${notStarted} more ${notStarted === 1 ? 'file' : 'files'} not started${snapshot.cancelled ? ' (cancelled)' : ''}${folders.size > 1 ? ' in this upload' : ''}` : undefined
     const lines = [
-      `=== ${formatTime(snapshot.finishedAt)} · ${snapshot.account} ===`,
+      `=== ${formatTime(snapshot.finishedAt)} · ${maskAccount(snapshot.account)} ===`,
       `${status} · ${done.length} uploaded, ${missed.length + notStarted} not uploaded`,
       ...block(`Uploaded (${done.length})`, done, folder),
       ...block(`Not uploaded (${missed.length + notStarted})`, missed, folder, extra),
