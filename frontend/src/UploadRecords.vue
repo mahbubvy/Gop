@@ -144,18 +144,14 @@ onMounted(initialize)
         <span class="min-w-0 flex-1 truncate text-sm font-medium" :title="group.folder">{{ group.folder }}</span>
         <span class="shrink-0 text-xs text-muted-foreground">{{ group.files.length }}</span>
       </summary>
-      <ul class="divide-y border-t">
-        <li v-for="row in group.files" :key="row.path">
-          <label class="flex cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-muted/40">
-            <input v-model="selected" type="checkbox" class="mt-1 size-4 accent-primary" :value="row.path" :disabled="busy" :aria-label="`Select ${row.path}`">
-            <span class="min-w-0 flex-1">
-              <span class="block truncate" :title="row.path">{{ row.path.split(/[\\/]/).pop() }}</span>
-              <span class="block text-xs text-muted-foreground">{{ new Date(row.recordedAt).toLocaleString() }} · {{ (row.size / 1048576).toFixed(2) }} MB</span>
-            </span>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px]" :class="row.origin === 'remote-match' ? 'bg-muted text-muted-foreground' : 'bg-primary/15 text-primary'">{{ row.origin === 'remote-match' ? 'Already in library' : 'Uploaded' }}</span>
-          </label>
-        </li>
-      </ul>
+      <label v-for="row in group.files" :key="row.path" class="flex cursor-pointer items-start gap-3 border-t px-3 py-2 text-sm hover:bg-muted/40">
+        <input v-model="selected" type="checkbox" class="mt-1 size-4 accent-primary" :value="row.path" :disabled="busy" :aria-label="`Select ${row.path}`">
+        <span class="min-w-0 flex-1">
+          <span class="block truncate" :title="row.path">{{ row.path.split(/[\\/]/).pop() }}</span>
+          <span class="block text-xs text-muted-foreground">{{ new Date(row.recordedAt).toLocaleString() }} · {{ (row.size / 1048576).toFixed(2) }} MB</span>
+        </span>
+        <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px]" :class="row.origin === 'remote-match' ? 'bg-muted text-muted-foreground' : 'bg-primary/15 text-primary'">{{ row.origin === 'remote-match' ? 'Already in library' : 'Uploaded' }}</span>
+      </label>
     </details>
 
     <div v-if="rows.length || offset > 0" class="flex items-center justify-between gap-2">
