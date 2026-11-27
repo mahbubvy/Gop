@@ -4,7 +4,7 @@ import Button from "./components/ui/button/Button.vue"
 import { Progress } from "./components/ui/progress"
 import ThreadProgress from "./components/ThreadProgress.vue"
 import { uploadManager } from './utils/UploadManager'
-import { X, Clock, Zap, FolderPlus, AlertTriangle } from '@lucide/vue'
+import { X, Clock, Hourglass, Zap, FolderPlus, AlertTriangle } from '@lucide/vue'
 import { folderCounts, mediaLabel } from './utils/uploadPresentation'
 
 defineProps<{ account: string }>()
@@ -52,16 +52,33 @@ const speedDisplay = computed(() => {
   return formatBytes(state.uploadSpeed) + '/s'
 })
 
-// Format elapsed time
-const elapsedDisplay = computed(() => {
-  const seconds = elapsedSeconds.value
-  if (seconds < 60) return `${seconds}s`
-  const mins = Math.floor(seconds / 60)
-  const secs = seconds % 60
-  if (mins < 60) return `${mins}m ${secs}s`
-  const hours = Math.floor(mins / 60)
-  const remainingMins = mins % 60
-  return `${hours}h ${remainingMins}m`
+// Overall progress: the further of bytes sent and files processed, so files the
+// uploader skips (already in Google Photos) still move the bar.
+const totalPercent = computed(() => {
+  if (state.totalFiles > 0 && state.uploadedFiles >= state.totalFiles) return 100
+  const byFiles = state.totalFiles > 0 ? state.uploadedFiles / state.totalFiles : 0
+  const byBytes = state.totalBytes > 0 ? state.uploadedBytes / state.totalBytes : 0
+  return Math.min(99, Math.floor(Math.max(byFiles, byBytes) * 100))
+})
+
+// 01:12 or 1:04:09
+function clockDisplay(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600)
+  const mins = Math.floor((totalSeconds % 3600) / 60)
+  const secs = totalSeconds % 60
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return hours ? `${hours}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`
+}
+
+const timeLeftDisplay = computed(() => {
+  if (state.totalFiles > 0 && state.uploadedFiles >= state.totalFiles) return 'Finishing…'
+  const remaining = state.totalBytes - state.uploadedBytes
+  if (state.totalBytes <= 0 || state.uploadSpeed <= 0 || elapsedSeconds.value < 5 || remaining <= 0) return 'Estimating…'
+  const seconds = Math.ceil(remaining / state.uploadSpeed)
+  if (seconds < 60) return 'Under 1 min'
+  const mins = Math.round(seconds / 60)
+  if (mins < 60) return `About ${mins} min`
+  return `About ${Math.floor(mins / 60)} h ${mins % 60} min`
 })
 
 // Album progress display
@@ -90,41 +107,34 @@ function warningFiles(paths: string[]): string {
 
 <template>
   <div class="flex h-full w-full flex-col overflow-y-auto px-4 pt-6 pb-16 md:max-w-4xl md:mx-auto md:px-8" style="--wails-draggable: none">
-    <!-- Header with file count -->
-    <div class="text-center mb-3">
-      <p class="mb-2 text-xs text-muted-foreground break-all">{{ account }}</p>
-      <h1 class="text-lg font-semibold" aria-live="polite">{{ phaseHeading }}</h1>
-      <p class="mb-3 text-sm text-muted-foreground break-words">{{ destination }}</p>
-      <p
-        v-if="state.totalFiles > 0"
-        class="text-xl font-semibold tabular-nums"
-      >
-        {{ state.uploadedFiles }} of {{ state.totalFiles }} files processed
+    <!-- Overall progress -->
+    <section class="mb-4 flex flex-col gap-2" aria-labelledby="upload-heading">
+      <p class="text-xs text-muted-foreground break-all">{{ account }} · {{ destination }}</p>
+      <div class="flex items-baseline justify-between gap-3">
+        <h1 id="upload-heading" class="text-lg font-semibold" aria-live="polite">{{ phaseHeading }}</h1>
+        <span v-if="state.totalFiles > 0" class="shrink-0 text-2xl font-semibold tabular-nums">{{ totalPercent }}%</span>
+      </div>
+      <Progress
+        :model-value="totalPercent"
+        :get-value-label="() => 'Total upload progress'"
+        class="h-2.5"
+      />
+      <p class="flex flex-wrap gap-x-2 text-xs text-muted-foreground tabular-nums">
+        <span v-if="state.totalFiles > 0">{{ state.uploadedFiles }} of {{ state.totalFiles }} files</span>
+        <span v-if="state.totalBytes > 0">· {{ formatBytes(state.uploadedBytes) }} of {{ formatBytes(state.totalBytes) }}</span>
+        <span class="inline-flex items-center gap-1">· <Zap :size="12" aria-hidden="true" /><span class="sr-only">Total upload speed</span>{{ speedDisplay }}</span>
       </p>
-    </div>
-
-    <!-- Stats row -->
-    <div class="flex gap-3 justify-center mb-3 text-xs text-muted-foreground">
-      <div class="flex items-center gap-1.5">
-        <Zap
-          :size="12"
-          aria-hidden="true"
-        />
-        <span class="sr-only">Total upload speed</span>
-        <span class="tabular-nums text-foreground">{{ speedDisplay }}</span>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="rounded-md bg-muted/50 px-3 py-2">
+          <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Clock :size="12" aria-hidden="true" />Time elapsed</p>
+          <p class="text-base font-semibold tabular-nums">{{ clockDisplay(elapsedSeconds) }}</p>
+        </div>
+        <div class="rounded-md bg-muted/50 px-3 py-2">
+          <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Hourglass :size="12" aria-hidden="true" />Time left</p>
+          <p class="text-base font-semibold tabular-nums">{{ timeLeftDisplay }}</p>
+        </div>
       </div>
-      <span
-        class="text-muted-foreground"
-        aria-hidden="true"
-      >·</span>
-      <div class="flex items-center gap-1.5">
-        <Clock
-          :size="12"
-          aria-hidden="true"
-        />
-        <span class="tabular-nums text-foreground">{{ elapsedDisplay }} elapsed</span>
-      </div>
-    </div>
+    </section>
 
     <div
       v-if="state.albumAutoMode || state.albumName"
