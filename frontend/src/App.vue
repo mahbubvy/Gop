@@ -25,7 +25,7 @@ import SavedAlbums from './SavedAlbums.vue'
 import UploadRecords from './UploadRecords.vue'
 import { uploadManager } from './utils/UploadManager'
 import { uploadModes, useUploadSelection } from './utils/uploadSelection'
-import { findAlbumDisplayName, isAlbumIdentifier } from './utils/albumDisplayName'
+import { findAlbumByName, findAlbumDisplayName, isAlbumIdentifier, type KnownAlbum } from './utils/albumDisplayName'
 import { errorCategory, safeName } from './utils/debugLog'
 import { folderCounts } from './utils/uploadPresentation'
 import versionInfo from '../../build/windows/info.json'
@@ -162,6 +162,11 @@ const sourceNames = computed(() => selection.previewFolders.value.map(path => ({
 watch(currentScreen, async () => {
   await nextTick()
   if (isSettingsOpen.value || isAccountSetupOpen.value) return
+  const albumInput = document.getElementById('album-input')
+  if (albumInput) {
+    albumInput.focus({ preventScroll: true })
+    return
+  }
   const heading = document.querySelector<HTMLElement>('main h1')
   if (heading) {
     heading.tabIndex = -1
@@ -223,6 +228,7 @@ watch(selectedOption, async (newValue) => {
 // Recent and saved albums shown on the home screen and as drop targets.
 const homeRecentAlbums = ref<RecentAlbum[]>([])
 const homeSavedAlbums = ref<SavedAlbum[]>([])
+const homeHistoryAlbums = ref<KnownAlbum[]>([])
 const openShortcutKey = ref('')
 const dragItemCount = ref(0)
 let homeAlbumsGeneration = 0
@@ -233,14 +239,16 @@ async function loadHomeAlbums() {
   if (!account) {
     homeRecentAlbums.value = []
     homeSavedAlbums.value = []
+    homeHistoryAlbums.value = []
     return
   }
   try {
     await ConfigManager.SetSelected(account)
-    const [recent, saved] = await Promise.all([ConfigManager.GetRecentAlbums(), ConfigManager.GetSavedAlbums()])
+    const [recent, saved, history] = await Promise.all([ConfigManager.GetRecentAlbums(), ConfigManager.GetSavedAlbums(), ConfigManager.GetAlbumHistory()])
     if (generation !== homeAlbumsGeneration || selectedOption.value !== account) return
     homeRecentAlbums.value = [...recent].sort((a, b) => b.lastUsedAt - a.lastUsedAt)
     homeSavedAlbums.value = saved
+    homeHistoryAlbums.value = history
   } catch (error) {
     console.warn('Could not load albums for the home screen:', error)
   }
@@ -296,6 +304,19 @@ async function chooseForShortcut(kind: 'files' | 'folder', album: ShortcutAlbum)
   } finally {
     shortcutAlbumName.value = ''
   }
+}
+
+// New album screen: warn about a name the user already used, and offer existing albums.
+const duplicateAlbum = computed(() => uploadMode.value === 'album' && showAlbumInput.value && !albumIdentifier.value
+  ? findAlbumByName(albumNameOrKey.value, homeSavedAlbums.value, homeRecentAlbums.value, homeHistoryAlbums.value)
+  : undefined)
+const existingAlbumChoices = computed(() => [...dropRecentAlbums.value, ...dropSavedAlbums.value])
+
+async function addToExistingAlbum(album: KnownAlbum) {
+  const files = [...pendingFiles.value]
+  if (!files.length || selectionBusy.value) return
+  selection.cancelAlbum()
+  await startDroppedAlbum(files, { kind: 'recent', albumId: album.albumId, albumName: album.albumName })
 }
 
 async function startDroppedAlbum(files: string[], album: ShortcutAlbum) {
@@ -868,21 +889,43 @@ onUnmounted(() => {
       <template v-else>
         <!-- Show album input screen when files dropped on album zone -->
         <template v-if="recordReviewOpen">
-          <section class="w-full max-w-2xl space-y-4 pt-8" style="--wails-draggable: none">
-            <h1 class="text-xl font-semibold">Check local upload records</h1>
-            <p v-if="recordReviewLoading" role="status">Checking selected files…</p>
+          <section class="flex w-full max-w-md flex-col gap-4 pt-12" style="--wails-draggable: none">
+            <h1 class="text-xl font-semibold">
+              {{ recordReviewLoading ? 'Checking your upload history…' : recordReviewError ? 'Could not check upload history' : `${recordReview.matched} of ${recordReview.total} already uploaded from this PC` }}
+            </h1>
+            <p v-if="recordReviewLoading" role="status" class="text-sm text-muted-foreground">Looking for files this PC uploaded before.</p>
             <p v-else-if="recordReviewError" role="alert" class="text-sm">{{ recordReviewError }}</p>
             <template v-else>
-              <p>{{ recordReview.total }} items selected · {{ recordReview.matched }} recorded · {{ recordReview.total - recordReview.matched }} need normal upload checks.</p>
-              <p class="text-sm text-muted-foreground">{{ recordReview.usesAlbums ? 'Recorded files will reuse saved media keys for the selected album destination. Only other files need normal upload checks.' : 'Recorded files will be skipped. No album will be updated.' }}</p>
-              <p class="text-xs text-muted-foreground">Records only confirm past success on this PC. Files are rechecked when the upload starts; counts may change if you edit files.</p>
+              <div
+                class="flex h-2 overflow-hidden rounded-full bg-primary"
+                role="img"
+                :aria-label="`${recordReview.matched} already uploaded, ${recordReview.total - recordReview.matched} to upload`"
+              >
+                <span class="h-full bg-muted-foreground/60" :style="{ width: `${recordReview.total ? recordReview.matched / recordReview.total * 100 : 0}%` }" />
+              </div>
+              <p class="text-sm">
+                <span class="text-muted-foreground">{{ recordReview.matched }} {{ recordReview.usesAlbums ? 'reused for the album' : 'skipped' }}</span>
+                · {{ recordReview.total - recordReview.matched }} to upload
+              </p>
+              <p class="text-xs text-muted-foreground">
+                {{ recordReview.usesAlbums ? 'Already uploaded files are added to the album without uploading them again.' : 'Skipped files are not uploaded again and no album changes.' }}
+              </p>
             </template>
-            <div class="flex flex-wrap gap-2">
+            <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <button
+                v-if="!recordReviewLoading"
+                type="button"
+                class="mr-auto text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                title="Google Photos still skips files it already has."
+                @click="finishRecordReview(true)"
+              >
+                {{ recordReviewError ? 'Upload without checking' : `Upload all ${recordReview.total} anyway` }}
+              </button>
               <Button variant="outline" @click="finishRecordReview(null)">Cancel</Button>
-              <Button v-if="!recordReviewLoading" variant="outline" @click="finishRecordReview(true)">Ignore local records this time</Button>
-              <Button v-if="!recordReviewLoading && !recordReviewError" @click="finishRecordReview(false)">{{ recordReview.usesAlbums ? 'Continue and update albums' : recordReview.total === recordReview.matched ? 'Finish without uploading' : 'Upload unrecorded files' }}</Button>
+              <Button v-if="!recordReviewLoading && !recordReviewError" @click="finishRecordReview(false)">
+                {{ recordReview.usesAlbums ? 'Continue' : recordReview.total === recordReview.matched ? 'Finish without uploading' : `Upload ${recordReview.total - recordReview.matched}` }}
+              </Button>
             </div>
-            <p v-if="!recordReviewLoading" class="text-xs text-muted-foreground">Ignoring local records still uses the uploader's normal remote duplicate check.</p>
           </section>
         </template>
         <template v-else-if="isUploadRecordsOpen">
@@ -890,37 +933,68 @@ onUnmounted(() => {
         </template>
         <template v-else-if="showAlbumInput">
           <div
-            class="flex w-full max-w-2xl flex-col items-center justify-center gap-6 pt-12"
+            class="flex w-full max-w-md flex-col gap-4 pt-12"
             style="--wails-draggable: none"
           >
-            <h1 class="text-xl font-semibold select-none">
-              {{ uploadMode === 'auto-album' ? 'Review auto albums' : 'New album' }}
-            </h1>
-            <p class="text-muted-foreground select-none">
-              {{ pendingFiles.length }} file(s) or folder(s) selected
-            </p>
-            
-            <p class="text-xs text-muted-foreground break-all">{{ selectedOption }}</p>
-            <div v-if="uploadMode === 'auto-album'" class="w-full space-y-2">
-              <p class="text-sm">Create a new album for each file’s containing folder.</p>
-              <ul class="max-h-40 overflow-y-auto rounded-lg border p-3 text-sm space-y-1">
-                <li v-for="folder in sourceNames" :key="folder.path" class="break-all" :title="folder.path">{{ folder.name }}</li>
-              </ul>
-              <p class="text-xs text-muted-foreground">{{ sourceNames.length ? 'Planned album names shown above. Albums are created only for folders with eligible uploaded files. Matching names create new albums.' : 'No eligible folders found with the current settings.' }}</p>
+            <div class="text-center">
+              <h1 class="text-xl font-semibold select-none">
+                {{ uploadMode === 'auto-album' ? (sourceNames.length === 1 ? '1 album will be created' : `${sourceNames.length} albums will be created`) : albumIdentifier ? 'Upload to album by ID' : 'Name your new album' }}
+              </h1>
+              <p class="mt-1 text-sm text-muted-foreground select-none">
+                {{ pendingFiles.length }} {{ pendingFiles.length === 1 ? 'item' : 'items' }} ready
+              </p>
             </div>
-            <div v-else class="flex w-full max-w-md flex-col gap-2">
+
+            <div v-if="uploadMode === 'auto-album'" class="flex flex-col gap-2">
+              <ul
+                v-if="sourceNames.length"
+                class="max-h-64 divide-y overflow-y-auto rounded-lg border px-3"
+                aria-label="Albums to create"
+              >
+                <li
+                  v-for="folder in sourceNames"
+                  :key="folder.path"
+                  class="flex items-center gap-2 py-2 text-sm"
+                  :title="folder.path"
+                >
+                  <FolderOpen class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span class="min-w-0 flex-1 truncate">{{ folder.name }}</span>
+                  <span class="shrink-0 text-xs text-muted-foreground">new album</span>
+                </li>
+              </ul>
+              <p class="text-xs text-muted-foreground">
+                {{ sourceNames.length ? 'Folders without photos or videos are skipped.' : 'No folders with photos or videos found with the current settings.' }}
+              </p>
+            </div>
+            <div v-else class="flex flex-col gap-2">
               <Label
                 for="album-input"
                 class="text-muted-foreground text-sm"
-              >{{ albumIdentifier ? 'Album identifier' : 'Album name' }}</Label>
+              >{{ albumIdentifier ? 'Album ID' : 'Album name' }}</Label>
               <Input
                 id="album-input"
                 v-model="albumNameOrKey"
-                :placeholder="albumIdentifier ? 'AF1Qip…' : 'e.g. Summer trip'"
+                :placeholder="albumIdentifier ? 'AF1Qip…' : 'Summer trip 2026'"
                 :disabled="selectionBusy"
+                autocomplete="off"
                 autofocus
                 @keydown.enter.prevent="selection.confirmAlbum"
               />
+              <div
+                v-if="duplicateAlbum"
+                role="status"
+                class="flex flex-col items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300"
+              >
+                <p>You already have an album named “{{ duplicateAlbum.albumName }}”. This would create a second one.</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  :disabled="selectionBusy"
+                  @click="addToExistingAlbum(duplicateAlbum)"
+                >
+                  Add to the existing album
+                </Button>
+              </div>
               <template v-if="albumIdentifier">
                 <Label for="album-display-name" class="text-muted-foreground text-sm">Display name</Label>
                 <Input
@@ -932,7 +1006,7 @@ onUnmounted(() => {
                   @update:model-value="albumDisplayNameEdited = true"
                   @keydown.enter.prevent="selection.confirmAlbum"
                 />
-                <p class="text-xs text-muted-foreground">This name is saved on this computer for this account. It only labels the album in this app; Google Photos keeps its current title.</p>
+                <p class="text-xs text-muted-foreground">Only labels the album in this app. Google Photos keeps its own title.</p>
                 <Button
                   variant="outline"
                   class="self-start"
@@ -942,10 +1016,30 @@ onUnmounted(() => {
                   {{ isSavingAlbum ? 'Saving…' : 'Save to Saved Albums' }}
                 </Button>
               </template>
-              <p v-else class="text-xs text-muted-foreground">A name creates a new album, even if that name exists. Use Recent Album to reuse one.</p>
+              <div
+                v-if="!albumIdentifier && existingAlbumChoices.length"
+                class="mt-2 flex flex-col gap-2"
+              >
+                <p class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Or add to an existing album</p>
+                <div class="flex flex-wrap gap-2">
+                  <Button
+                    v-for="album in existingAlbumChoices"
+                    :key="`${album.kind}:${album.albumId}`"
+                    size="sm"
+                    variant="outline"
+                    class="max-w-full"
+                    :disabled="selectionBusy"
+                    @click="addToExistingAlbum(album)"
+                  >
+                    <History v-if="album.kind === 'recent'" class="size-3.5" aria-hidden="true" />
+                    <Star v-else class="size-3.5" aria-hidden="true" />
+                    <span class="truncate">{{ album.albumName }}</span>
+                  </Button>
+                </div>
+              </div>
             </div>
 
-            <div class="flex gap-4">
+            <div class="mt-2 flex justify-end gap-2">
               <Button
                 variant="outline"
                 class="cursor-pointer select-none"
@@ -956,10 +1050,10 @@ onUnmounted(() => {
               </Button>
               <Button
                 class="cursor-pointer select-none"
-                :disabled="(uploadMode === 'album' && (!albumNameOrKey.trim() || (albumIdentifier && !albumDisplayName.trim()))) || selectionBusy"
+                :disabled="(uploadMode === 'album' && (!albumNameOrKey.trim() || (albumIdentifier && !albumDisplayName.trim()))) || (uploadMode === 'auto-album' && !sourceNames.length) || selectionBusy"
                 @click="selection.confirmAlbum"
               >
-                {{ selectionBusy ? 'Starting…' : 'Upload' }}
+                {{ selectionBusy ? 'Starting…' : uploadMode === 'auto-album' ? (sourceNames.length === 1 ? 'Upload to 1 album' : `Upload to ${sourceNames.length} albums`) : albumIdentifier ? 'Upload' : 'Create and upload' }}
               </Button>
             </div>
           </div>

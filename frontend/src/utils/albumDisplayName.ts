@@ -17,3 +17,22 @@ export function findAlbumDisplayName(
     || readableName(recent.find(album => album.albumId === albumID)?.albumName || '')
     || readableName(history.find(album => album.albumId === albumID)?.albumName || '')
 }
+
+export interface KnownAlbum { albumId: string; albumName: string }
+
+// Finds an album the user already used whose name matches a typed new-album name,
+// so the UI can offer adding to it instead of creating a duplicate.
+export function findAlbumByName(
+  name: string,
+  saved: KnownAlbum[],
+  recent: KnownAlbum[],
+  history: KnownAlbum[] = [],
+): KnownAlbum | undefined {
+  const wanted = name.trim().toLocaleLowerCase()
+  if (!wanted || isAlbumIdentifier(name.trim())) return undefined
+  for (const list of [saved, recent, history]) {
+    const match = list.find(album => isAlbumIdentifier(album.albumId) && album.albumName.trim().toLocaleLowerCase() === wanted)
+    if (match) return { albumId: match.albumId, albumName: match.albumName.trim() }
+  }
+  return undefined
+}

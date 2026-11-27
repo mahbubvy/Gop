@@ -33,3 +33,14 @@ test('prefers the saved local name when recent or history labels differ', () => 
     { albumId: 'AF1QipOne', albumName: 'Saved name' },
   ]), 'Saved name')
 })
+
+test('finds an existing album by name, ignoring case and spaces, preferring saved names', async () => {
+  const { findAlbumByName } = await import('../src/utils/albumDisplayName.ts')
+  const saved = [{ albumId: 'AF1QipSaved', albumName: 'Family' }]
+  const recent = [{ albumId: 'AF1QipRecent', albumName: "Cox's Bazar" }, { albumId: 'AF1QipDup', albumName: 'family' }]
+  assert.deepEqual(findAlbumByName('  cox\'s bazar ', saved, recent), { albumId: 'AF1QipRecent', albumName: "Cox's Bazar" })
+  assert.deepEqual(findAlbumByName('FAMILY', saved, recent), { albumId: 'AF1QipSaved', albumName: 'Family' })
+  assert.equal(findAlbumByName('New trip', saved, recent), undefined)
+  assert.equal(findAlbumByName('', saved, recent), undefined)
+  assert.equal(findAlbumByName('Lost', [], [{ albumId: '', albumName: 'Lost' }]), undefined)
+})
