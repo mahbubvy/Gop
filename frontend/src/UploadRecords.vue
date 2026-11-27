@@ -3,6 +3,10 @@ import { computed, onMounted, ref } from 'vue'
 import { Dialogs } from '@wailsio/runtime'
 import { ConfigManager } from '../bindings/app/backend'
 import Button from './components/ui/button/Button.vue'
+import { Input } from './components/ui/input'
+import { Label } from './components/ui/label'
+import { Switch } from './components/ui/switch'
+import { AlertTriangle, ArrowLeft, ChevronLeft, ChevronRight, Download, Folder, Search, Trash2 } from '@lucide/vue'
 
 const props = defineProps<{ account: string }>()
 const emit = defineEmits<{ back: [] }>()
@@ -78,28 +82,86 @@ onMounted(initialize)
 
 <template>
   <section class="w-full max-w-2xl space-y-4 pt-6 pb-16" style="--wails-draggable: none">
-    <div class="flex items-center justify-between gap-3"><h1 class="text-xl font-semibold">Upload Records</h1><Button variant="outline" :disabled="busy" @click="emit('back')">Back</Button></div>
-    <p class="break-all text-xs text-muted-foreground">{{ account }} · This PC only</p>
-    <p class="text-sm text-muted-foreground">These records show past upload success, not whether files still exist in Google Photos. Renamed, moved or changed files are checked as new candidates.</p>
-    <div class="rounded-xl border p-4 space-y-3">
-      <label class="flex gap-3 text-sm"><input type="checkbox" :checked="recordUploads" :disabled="busy || !ready" @change="toggle('record')"><span>Keep local upload records<br><span class="text-xs text-muted-foreground">Turning this off keeps existing records.</span></span></label>
-      <label class="flex gap-3 text-sm"><input type="checkbox" :checked="skipRecordedUploads" :disabled="busy || !ready" @change="toggle('skip')"><span>Skip files recorded as uploaded<br><span class="text-xs text-muted-foreground">Matches use account, full path, size and modified time. Existing records can still be used when recording is off.</span></span></label>
-      <p v-if="bypassedBySafety" class="text-xs text-amber-500">Force upload or Delete files after upload is on in Settings → Advanced, so local skipping is currently bypassed.</p>
+    <div class="flex items-center justify-between gap-3">
+      <Button variant="ghost" size="sm" class="-ml-2" :disabled="busy" @click="emit('back')"><ArrowLeft class="size-4" />Home</Button>
+      <p class="min-w-0 truncate text-xs text-muted-foreground">{{ account }} · This PC only</p>
     </div>
-    <form class="flex gap-2" @submit.prevent="find"><input v-model="search" class="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm" placeholder="Search file or folder path" aria-label="Search file or folder path" :disabled="busy"><Button :disabled="busy">Search</Button></form>
-    <div class="flex flex-wrap gap-2"><Button variant="outline" :disabled="busy" @click="exportRecords">Export all as CSV</Button><Button variant="outline" :disabled="busy || !selected.length" @click="confirming = true">Forget selected ({{ selected.length }})</Button></div>
-    <div v-if="confirming" role="alert" class="rounded-lg border p-3 space-y-3 text-sm"><p>Forget {{ selected.length }} local records? This does not delete any files or Google Photos media. These files may upload again.</p><Button :disabled="busy" @click="forget">Confirm forget</Button> <Button variant="outline" :disabled="busy" @click="confirming = false">Cancel</Button></div>
-    <p v-if="notice" role="status" class="text-sm">{{ notice }}</p>
-    <div v-if="error" role="alert" class="text-sm space-y-2"><p>{{ error }}</p><Button variant="outline" :disabled="busy" @click="initialize">Try again</Button></div>
+    <div>
+      <h1 class="text-xl font-semibold">Upload records</h1>
+      <p class="mt-1 text-sm text-muted-foreground">Files this PC has already uploaded. They show past success, not whether files are still in Google Photos. Renamed, moved or changed files count as new.</p>
+    </div>
+
+    <div class="space-y-3 rounded-xl border p-4">
+      <div class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <Label for="record-uploads" class="cursor-pointer">Keep local upload records</Label>
+          <p class="text-xs text-muted-foreground">Turning this off keeps existing records.</p>
+        </div>
+        <Switch id="record-uploads" :model-value="recordUploads" :disabled="busy || !ready" @update:model-value="toggle('record')" />
+      </div>
+      <div class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <Label for="skip-recorded" class="cursor-pointer">Skip files recorded as uploaded</Label>
+          <p class="text-xs text-muted-foreground">Matches account, full path, size and modified time. Existing records still apply when recording is off.</p>
+        </div>
+        <Switch id="skip-recorded" :model-value="skipRecordedUploads" :disabled="busy || !ready" @update:model-value="toggle('skip')" />
+      </div>
+      <p v-if="bypassedBySafety" class="flex gap-2 rounded-md bg-amber-500/10 px-2.5 py-2 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />Force upload or Delete files after upload is on in Settings → Advanced, so local skipping is currently bypassed.</p>
+    </div>
+
+    <form class="flex gap-2" role="search" @submit.prevent="find">
+      <div class="relative min-w-0 flex-1">
+        <Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input v-model="search" type="search" class="h-9 pl-8" placeholder="Search file or folder path" aria-label="Search file or folder path" :disabled="busy" />
+      </div>
+      <Button type="submit" variant="outline" :disabled="busy">Search</Button>
+    </form>
+
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-sm text-muted-foreground">{{ selected.length ? `${selected.length} selected` : 'Select records to forget them.' }}</p>
+      <div class="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" :disabled="busy" @click="exportRecords"><Download class="size-4" />Export CSV</Button>
+        <Button variant="outline" size="sm" class="text-destructive hover:text-destructive" :disabled="busy || !selected.length" @click="confirming = true"><Trash2 class="size-4" />Forget selected</Button>
+      </div>
+    </div>
+
+    <div v-if="confirming" role="alert" class="space-y-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm">
+      <p>Forget {{ selected.length }} local {{ selected.length === 1 ? 'record' : 'records' }}? No files or Google Photos media are deleted, but these files may upload again.</p>
+      <div class="flex gap-2">
+        <Button variant="destructive" size="sm" :disabled="busy" @click="forget">Forget {{ selected.length }}</Button>
+        <Button variant="outline" size="sm" :disabled="busy" @click="confirming = false">Cancel</Button>
+      </div>
+    </div>
+    <p v-if="notice" role="status" class="rounded-md bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">{{ notice }}</p>
+    <div v-if="error" role="alert" class="space-y-2 rounded-xl border p-4 text-sm"><p>{{ error }}</p><Button variant="outline" size="sm" :disabled="busy" @click="initialize">Try again</Button></div>
     <p v-if="busy" role="status" class="text-sm text-muted-foreground">Working…</p>
-    <p v-else-if="!rows.length && !error" class="text-sm text-muted-foreground">{{ appliedSearch ? 'No matching records.' : 'No recorded uploads for this account yet. Earlier uploads are not imported automatically.' }}</p>
-    <details v-for="group in groups" :key="JSON.stringify([appliedSearch, offset, group.folder])" class="rounded-xl border p-3 space-y-3">
-      <summary class="cursor-pointer break-all text-sm font-semibold">
-        {{ group.folder }}
-        <span class="mt-1 block text-xs font-normal text-muted-foreground">{{ group.files.length }} records on this page</span>
+    <p v-else-if="!rows.length && !error" class="rounded-xl border p-5 text-center text-sm text-muted-foreground">{{ appliedSearch ? 'No matching records.' : 'No recorded uploads for this account yet. Earlier uploads are not imported automatically.' }}</p>
+
+    <details v-for="group in groups" :key="JSON.stringify([appliedSearch, offset, group.folder])" class="group rounded-xl border">
+      <summary class="flex cursor-pointer list-none items-center gap-2 p-3 [&::-webkit-details-marker]:hidden">
+        <ChevronRight class="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden="true" />
+        <Folder class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="min-w-0 flex-1 truncate text-sm font-medium" :title="group.folder">{{ group.folder }}</span>
+        <span class="shrink-0 text-xs text-muted-foreground">{{ group.files.length }}</span>
       </summary>
-      <label v-for="row in group.files" :key="row.path" class="flex items-start gap-2 text-sm"><input v-model="selected" type="checkbox" :value="row.path" :disabled="busy" :aria-label="`Select ${row.path}`"><span class="min-w-0 break-all">{{ row.path.split(/[\\/]/).pop() }}<span class="block text-xs text-muted-foreground">{{ new Date(row.recordedAt).toLocaleString() }} · {{ (row.size / 1048576).toFixed(2) }} MB · {{ row.origin === 'remote-match' ? 'Already in library' : 'Uploaded' }}</span></span></label>
+      <ul class="divide-y border-t">
+        <li v-for="row in group.files" :key="row.path">
+          <label class="flex cursor-pointer items-start gap-3 px-3 py-2 text-sm hover:bg-muted/40">
+            <input v-model="selected" type="checkbox" class="mt-1 size-4 accent-primary" :value="row.path" :disabled="busy" :aria-label="`Select ${row.path}`">
+            <span class="min-w-0 flex-1">
+              <span class="block truncate" :title="row.path">{{ row.path.split(/[\\/]/).pop() }}</span>
+              <span class="block text-xs text-muted-foreground">{{ new Date(row.recordedAt).toLocaleString() }} · {{ (row.size / 1048576).toFixed(2) }} MB</span>
+            </span>
+            <span class="shrink-0 rounded-full px-2 py-0.5 text-[11px]" :class="row.origin === 'remote-match' ? 'bg-muted text-muted-foreground' : 'bg-primary/15 text-primary'">{{ row.origin === 'remote-match' ? 'Already in library' : 'Uploaded' }}</span>
+          </label>
+        </li>
+      </ul>
     </details>
-    <div class="flex items-center justify-between gap-2"><Button variant="outline" :disabled="busy || offset === 0" @click="page(-1)">Previous</Button><span class="text-xs">Page {{ offset / 50 + 1 }} · up to 50 records</span><Button variant="outline" :disabled="busy || !hasMore || !!error" @click="page(1)">Next</Button></div>
+
+    <div v-if="rows.length || offset > 0" class="flex items-center justify-between gap-2">
+      <Button variant="outline" size="sm" :disabled="busy || offset === 0" @click="page(-1)"><ChevronLeft class="size-4" />Previous</Button>
+      <span class="text-xs text-muted-foreground">Page {{ offset / 50 + 1 }} · up to 50 records</span>
+      <Button variant="outline" size="sm" :disabled="busy || !hasMore || !!error" @click="page(1)">Next<ChevronRight class="size-4" /></Button>
+    </div>
   </section>
 </template>
