@@ -84,7 +84,7 @@ onMounted(initialize)
     <div class="rounded-xl border p-4 space-y-3">
       <label class="flex gap-3 text-sm"><input type="checkbox" :checked="recordUploads" :disabled="busy || !ready" @change="toggle('record')"><span>Keep local upload records<br><span class="text-xs text-muted-foreground">Turning this off keeps existing records.</span></span></label>
       <label class="flex gap-3 text-sm"><input type="checkbox" :checked="skipRecordedUploads" :disabled="busy || !ready" @change="toggle('skip')"><span>Skip files recorded as uploaded<br><span class="text-xs text-muted-foreground">Matches use account, full path, size and modified time. Existing records can still be used when recording is off.</span></span></label>
-      <p v-if="bypassedBySafety" class="text-xs text-amber-500">Force Upload or Delete From Host is enabled in Settings, so local skipping is currently bypassed.</p>
+      <p v-if="bypassedBySafety" class="text-xs text-amber-500">Force upload or Delete files after upload is on in Settings → Advanced, so local skipping is currently bypassed.</p>
     </div>
     <form class="flex gap-2" @submit.prevent="find"><input v-model="search" class="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm" placeholder="Search file or folder path" aria-label="Search file or folder path" :disabled="busy"><Button :disabled="busy">Search</Button></form>
     <div class="flex flex-wrap gap-2"><Button variant="outline" :disabled="busy" @click="exportRecords">Export all as CSV</Button><Button variant="outline" :disabled="busy || !selected.length" @click="confirming = true">Forget selected ({{ selected.length }})</Button></div>

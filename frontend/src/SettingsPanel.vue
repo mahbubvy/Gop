@@ -1,17 +1,12 @@
 <script setup lang="ts">
-import { nextTick, ref, onMounted, watch } from 'vue'
+import { computed, nextTick, ref, onMounted, watch } from 'vue'
 import { Dialogs } from '@wailsio/runtime'
 import { ConfigManager } from '../bindings/app/backend'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import Button from './components/ui/button/Button.vue'
-import {
-    Tooltip,
-    TooltipContent,
-    TooltipTrigger,
-} from '@/components/ui/tooltip'
-import { Info } from '@lucide/vue'
+import { ChevronRight } from '@lucide/vue'
 
 import {
     NumberField,
@@ -60,9 +55,49 @@ const backgroundError = ref('')
 const backgroundAccount = ref('')
 const emit = defineEmits<{ backgroundChanged: [] }>()
 
-const toggleSetting = (setting: BooleanSetting, enabled = true) => {
-    if (!enabled) return
-    settings.value[setting] = !settings.value[setting]
+interface SwitchRow {
+    key: BooleanSetting
+    id: string
+    label: string
+    hint: string
+    child?: boolean
+    destructive?: boolean
+}
+
+// Plain-language labels; each row still writes the same stored setting.
+const uploadingRows: SwitchRow[] = [
+    { key: 'recursive', id: 'recursive', label: 'Include subfolders', hint: 'When you choose a folder, also upload what is inside its subfolders.' },
+    { key: 'setDateFromFilename', id: 'set-date-from-filename', label: 'Use date from filename', hint: 'Set the upload date from names like IMG_20240131_120000.jpg.' },
+]
+const qualityRows: SwitchRow[] = [
+    { key: 'saver', id: 'saver-mode', label: 'Storage saver quality', hint: 'Upload in Storage saver quality instead of original quality.' },
+    { key: 'useQuota', id: 'use-quota', label: 'Count against storage', hint: 'Uploads use your Google account storage (Use Quota).' },
+]
+const liveRows: SwitchRow[] = [
+    { key: 'pairLivePhotos', id: 'pair-live-photos', label: 'Pair Apple Live Photos', hint: 'Find photo and MOV pairs from embedded metadata and upload each pair as one item.' },
+    { key: 'skipIncompleteLivePhotos', id: 'skip-incomplete-live-photos', label: 'Skip incomplete pairs', hint: 'If the photo or the video is missing, do not upload the other one on its own.', child: true },
+    { key: 'updateExistingPhotosToLive', id: 'update-existing-photos-to-live', label: 'Upgrade already-uploaded photos', hint: 'Re-upload a static photo with its MOV so it becomes a Live Photo. Needs both local files.', child: true },
+]
+const advancedRows: SwitchRow[] = [
+    { key: 'forceUpload', id: 'force-upload', label: 'Force upload', hint: 'Upload single files even if they are already in Google Photos. Live Photo pairs are still checked.' },
+    { key: 'disableUnsupportedFilesFilter', id: 'filter-unsupported', label: 'Upload unsupported file types', hint: 'Turn off the file type filter (Disable Unsupported Files Filter).' },
+    { key: 'deleteFromHost', id: 'delete-host', label: 'Delete files from this PC after upload', hint: 'Removes each local file once its upload succeeds. This cannot be undone.', destructive: true },
+]
+const rowDisabled = (row: SwitchRow) => !!row.child && !settings.value.pairLivePhotos
+
+// Advanced opens by default when one of its options is already on, so it is never hidden.
+const advancedOpen = ref(false)
+const advancedActive = computed(() => [
+    settings.value.forceUpload && 'Force upload',
+    settings.value.deleteFromHost && 'Delete after upload',
+    settings.value.disableUnsupportedFilesFilter && 'All file types',
+    settings.value.proxy && 'Proxy',
+].filter(Boolean).join(' · '))
+watch(isHydrating, hydrating => {
+    if (!hydrating && advancedActive.value) advancedOpen.value = true
+})
+function onAdvancedToggle(event: Event) {
+    advancedOpen.value = (event.target as HTMLDetailsElement).open
 }
 
 onMounted(async () => {
@@ -214,240 +249,103 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-2.5 m-4">
-    <section class="space-y-3 rounded-xl border border-border p-4">
-      <div>
-        <h2 class="text-sm font-semibold">App background</h2>
-        <p class="text-xs text-muted-foreground">{{ backgroundAccount ? `For ${backgroundAccount}` : 'No account selected · background fallback' }} · Saved on this PC. Images: PNG, JPEG, or GIF under 5 MiB.</p>
+  <div class="m-4 flex flex-col gap-4">
+    <section class="space-y-3 rounded-xl border p-4" aria-labelledby="settings-uploading">
+      <h2 id="settings-uploading" class="text-sm font-semibold">Uploading</h2>
+      <NumberField
+        id="upload-threads"
+        v-model="settings.uploadThreads"
+        class="flex items-center justify-between gap-4"
+      >
+        <div class="min-w-0">
+          <Label for="upload-threads">Files at the same time</Label>
+          <p class="text-xs text-muted-foreground">Upload threads. More is faster on a good connection.</p>
+        </div>
+        <NumberFieldContent class="w-28 shrink-0">
+          <NumberFieldDecrement class="cursor-pointer" :disabled="settings.uploadThreads <= 1" />
+          <NumberFieldInput />
+          <NumberFieldIncrement class="cursor-pointer" />
+        </NumberFieldContent>
+      </NumberField>
+      <div v-for="row in uploadingRows" :key="row.id" class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <Label :for="row.id" class="cursor-pointer">{{ row.label }}</Label>
+          <p class="text-xs text-muted-foreground">{{ row.hint }}</p>
+        </div>
+        <Switch :id="row.id" v-model="settings[row.key]" />
       </div>
-      <div class="flex items-center gap-3">
+    </section>
+
+    <section class="space-y-3 rounded-xl border p-4" aria-labelledby="settings-quality">
+      <h2 id="settings-quality" class="text-sm font-semibold">Quality and storage</h2>
+      <div v-for="row in qualityRows" :key="row.id" class="flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <Label :for="row.id" class="cursor-pointer">{{ row.label }}</Label>
+          <p class="text-xs text-muted-foreground">{{ row.hint }}</p>
+        </div>
+        <Switch :id="row.id" v-model="settings[row.key]" />
+      </div>
+    </section>
+
+    <section class="space-y-3 rounded-xl border p-4" aria-labelledby="settings-live">
+      <h2 id="settings-live" class="text-sm font-semibold">Live Photos</h2>
+      <div
+        v-for="row in liveRows"
+        :key="row.id"
+        class="flex items-center justify-between gap-4 transition-opacity"
+        :class="[row.child ? 'border-l-2 pl-3' : '', rowDisabled(row) ? 'opacity-45' : '']"
+      >
+        <div class="min-w-0">
+          <Label :for="row.id" :class="rowDisabled(row) ? 'cursor-not-allowed' : 'cursor-pointer'">{{ row.label }}</Label>
+          <p class="text-xs text-muted-foreground">{{ row.hint }}</p>
+        </div>
+        <Switch :id="row.id" v-model="settings[row.key]" :disabled="rowDisabled(row)" />
+      </div>
+    </section>
+
+    <section class="space-y-3 rounded-xl border p-4" aria-labelledby="settings-appearance">
+      <div>
+        <h2 id="settings-appearance" class="text-sm font-semibold">Appearance</h2>
+        <p class="text-xs text-muted-foreground">{{ backgroundAccount ? `Background for ${backgroundAccount}` : 'No account selected · background fallback' }} · Saved on this PC. Images: PNG, JPEG, or GIF under 5 MiB.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
         <input
           v-model="backgroundColor"
           type="color"
           aria-label="Choose app background color"
-          class="size-10 cursor-pointer rounded border-0 bg-transparent p-0"
+          class="size-9 cursor-pointer rounded border-0 bg-transparent p-0"
         >
-        <Button variant="outline" :disabled="backgroundBusy" @click="setBackgroundColor">Use color</Button>
-        <span v-if="backgroundMode === 'color'" class="text-xs text-muted-foreground">Active</span>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <Button variant="outline" :disabled="backgroundBusy" @click="chooseBackgroundImage">Choose image</Button>
-        <Button variant="ghost" :disabled="backgroundBusy || backgroundMode === 'default'" @click="resetBackground">Reset to default</Button>
-        <span v-if="backgroundMode === 'image'" class="self-center text-xs text-muted-foreground">Image active</span>
+        <Button variant="outline" size="sm" :disabled="backgroundBusy" @click="setBackgroundColor">Use color</Button>
+        <Button variant="outline" size="sm" :disabled="backgroundBusy" @click="chooseBackgroundImage">Choose image</Button>
+        <Button variant="ghost" size="sm" :disabled="backgroundBusy || backgroundMode === 'default'" @click="resetBackground">Reset</Button>
+        <span v-if="backgroundMode !== 'default'" class="text-xs text-muted-foreground">{{ backgroundMode === 'image' ? 'Image active' : 'Color active' }}</span>
       </div>
       <p v-if="backgroundError" role="alert" class="text-xs text-destructive">{{ backgroundError }}</p>
     </section>
-    <NumberField
-      v-model="settings.uploadThreads"
-      class="flex items-center justify-between"
+
+    <details
+      class="group rounded-xl border p-4"
+      :open="advancedOpen"
+      @toggle="onAdvancedToggle"
     >
-      <Label
-        for="upload-threads"
-        class="size-full"
-      >Upload Threads</Label>
-      <NumberFieldContent>
-        <NumberFieldDecrement
-          class="cursor-pointer"
-          :disabled="settings.uploadThreads <= 1"
-        />
-        <NumberFieldInput />
-        <NumberFieldIncrement class="cursor-pointer" />
-      </NumberFieldContent>
-    </NumberField>
-    <div class="flex items-center justify-between">
-      <Label
-        for="use-quota"
-        class="size-full cursor-pointer"
-      >Use Quota</Label>
-      <Switch
-        id="use-quota"
-        v-model="settings.useQuota"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <Label
-        for="saver-mode"
-        class="size-full cursor-pointer"
-      >Storage Saver Quality</Label>
-      <Switch
-        id="saver-mode"
-        v-model="settings.saver"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <Label
-        for="recursive"
-        class="size-full cursor-pointer"
-      >Recursive Directory Upload</Label>
-      <Switch
-        id="recursive"
-        v-model="settings.recursive"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <div
-        class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5"
-        @click.self="toggleSetting('forceUpload')"
-      >
-        <Label
-          for="force-upload"
-          class="cursor-pointer"
-        >Force Upload</Label>
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label="About Force Upload"
-            >
-              <Info class="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-72">
-            Applies to single files. Live Photo pairs always check both components for duplicates.
-          </TooltipContent>
-        </Tooltip>
+      <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+        <ChevronRight class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" />
+        Advanced
+        <span v-if="advancedActive" class="ml-auto truncate text-xs font-normal text-amber-500">On: {{ advancedActive }}</span>
+      </summary>
+      <div class="mt-3 space-y-3">
+        <div v-for="row in advancedRows" :key="row.id" class="flex items-center justify-between gap-4">
+          <div class="min-w-0">
+            <Label :for="row.id" class="cursor-pointer" :class="row.destructive ? 'text-destructive' : ''">{{ row.label }}</Label>
+            <p class="text-xs text-muted-foreground">{{ row.hint }}</p>
+          </div>
+          <Switch :id="row.id" v-model="settings[row.key]" :variant="row.destructive ? 'destructive' : undefined" />
+        </div>
+        <div class="space-y-1">
+          <Label for="proxy-url">Proxy</Label>
+          <Input id="proxy-url" v-model="settings.proxy" type="text" placeholder="Proxy URL (optional)" />
+        </div>
       </div>
-      <Switch
-        id="force-upload"
-        v-model="settings.forceUpload"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <div
-        class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 pr-4"
-        @click.self="toggleSetting('pairLivePhotos')"
-      >
-        <Label
-          for="pair-live-photos"
-          class="cursor-pointer"
-        >Pair Apple Live Photos</Label>
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label="About Pair Apple Live Photos"
-            >
-              <Info class="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-72">
-            Identify Apple Live Photo image and MOV pairs via embedded metadata and upload them as one item.
-          </TooltipContent>
-        </Tooltip>
-      </div>
-      <Switch
-        id="pair-live-photos"
-        v-model="settings.pairLivePhotos"
-      />
-    </div>
-    <div
-      class="flex items-center justify-between pl-4 transition-opacity"
-      :class="settings.pairLivePhotos ? 'opacity-100' : 'opacity-45'"
-    >
-      <div
-        class="flex min-w-0 flex-1 items-center gap-1.5 pr-4"
-        :class="settings.pairLivePhotos ? 'cursor-pointer' : 'cursor-not-allowed'"
-        @click.self="toggleSetting('skipIncompleteLivePhotos', settings.pairLivePhotos)"
-      >
-        <Label
-          for="skip-incomplete-live-photos"
-          :class="settings.pairLivePhotos ? 'cursor-pointer' : 'cursor-not-allowed'"
-        >Skip Incomplete Live Photos</Label>
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label="About Skip Incomplete Live Photos"
-            >
-              <Info class="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-72">
-            Only upload Live Photos when both photo and video are available. If either is missing,
-            don't upload the remaining file separately.
-          </TooltipContent>
-        </Tooltip>
-      </div>
-      <Switch
-        id="skip-incomplete-live-photos"
-        v-model="settings.skipIncompleteLivePhotos"
-        :disabled="!settings.pairLivePhotos"
-      />
-    </div>
-    <div
-      class="flex items-center justify-between pl-4 transition-opacity"
-      :class="settings.pairLivePhotos ? 'opacity-100' : 'opacity-45'"
-    >
-      <div
-        class="flex min-w-0 flex-1 items-center gap-1.5 pr-4"
-        :class="settings.pairLivePhotos ? 'cursor-pointer' : 'cursor-not-allowed'"
-        @click.self="toggleSetting('updateExistingPhotosToLive', settings.pairLivePhotos)"
-      >
-        <Label
-          for="update-existing-photos-to-live"
-          :class="settings.pairLivePhotos ? 'cursor-pointer' : 'cursor-not-allowed'"
-        >Update Existing Photos to Live Photos</Label>
-        <Tooltip>
-          <TooltipTrigger as-child>
-            <button
-              type="button"
-              class="inline-flex size-5 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              aria-label="About Update Existing Photos to Live Photos"
-            >
-              <Info class="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent class="max-w-72">
-            If a static photo was already uploaded, re-upload it alongside its MOV companion to upgrade it to a Live Photo. Both local photo and video files are required.
-          </TooltipContent>
-        </Tooltip>
-      </div>
-      <Switch
-        id="update-existing-photos-to-live"
-        v-model="settings.updateExistingPhotosToLive"
-        :disabled="!settings.pairLivePhotos"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <Label
-        for="filter-unsupported"
-        class="size-full cursor-pointer"
-      >Disable Unsupported Files Filter</Label>
-      <Switch
-        id="filter-unsupported"
-        v-model="settings.disableUnsupportedFilesFilter"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <Label
-        for="set-date-from-filename"
-        class="size-full cursor-pointer"
-      >Set Upload Date from Filename</Label>
-      <Switch
-        id="set-date-from-filename"
-        v-model="settings.setDateFromFilename"
-      />
-    </div>
-    <div class="flex items-center justify-between">
-      <Label
-        for="delete-host"
-        class="size-full cursor-pointer"
-      >Delete From Host After Upload</Label>
-      <Switch
-        id="delete-host"
-        v-model="settings.deleteFromHost"
-        variant="destructive"
-      />
-    </div>
-    <div>
-      <Input
-        v-model="settings.proxy"
-        type="text"
-        placeholder="Proxy URL (optional)"
-      />
-    </div>
+    </details>
   </div>
 </template>

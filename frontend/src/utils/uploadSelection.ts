@@ -75,7 +75,7 @@ export function useUploadSelection(deps: UploadSelectionDependencies) {
 
   async function validateSources(files: string[]) {
     if (deps.countCandidates && await deps.countCandidates(files) === 0) {
-      throw new Error('No supported files found. Check the selected folder, file formats, excluded files and Recursive Directory Upload in Settings.')
+      throw new Error('No supported files found. Check the selected folder, file formats, excluded files and Include subfolders in Settings.')
     }
   }
 

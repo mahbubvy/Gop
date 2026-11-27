@@ -1271,7 +1271,7 @@ onUnmounted(() => {
             </p>
           </div>
           <p class="text-xs text-muted-foreground select-none">
-            Subfolders are included when Settings → Recursive Directory Upload is on.
+            Subfolders are included when Settings → Include subfolders is on.
           </p>
 
           <section
