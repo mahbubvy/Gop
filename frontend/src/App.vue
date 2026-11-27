@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/sheet'
 import { useColorMode } from '@vueuse/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Files, FolderOpen, UserPlus } from '@lucide/vue'
+import { CloudUpload, Files, FolderOpen, FolderPlus, Folders, History, Images, ListChecks, Settings, Star, UserPlus } from '@lucide/vue'
 import DebugLogButton from './components/DebugLogButton.vue'
 import { ConfigManager } from '../bindings/app/backend'
 import { Dialogs, Events } from '@wailsio/runtime'
@@ -50,8 +50,18 @@ interface SavedAlbum {
 
 type RecentAlbumEntryMode = 'normal' | 'drag-drop'
 
-// Drag state for the three drop zones
+interface ShortcutAlbum {
+  kind: 'recent' | 'saved'
+  albumId: string
+  albumName: string
+}
+
+const modeIcons = { regular: Images, album: FolderPlus, 'auto-album': Folders } as const
+
+// Drag state for the drop overlay
 const isDraggingFiles = ref(false)
+// Display name for uploads started from a home album shortcut or an album drop target.
+const shortcutAlbumName = ref('')
 
 const selectedOption = ref('')
 const options = ref<string[]>([])
@@ -133,7 +143,7 @@ const selection = useUploadSelection({
   setAlbumAutoMode: auto => ConfigManager.SetAlbumAutoMode(auto),
   reviewRecords: files => reviewLocalRecords(files),
   startUpload: (files, bypassLocalRecords, displayName) => {
-    uploadManager.setNextAlbumDisplayName(isRecentAlbumScreen.value ? selectedRecentAlbum.value?.albumName || '' : isSavedAlbumScreen.value ? selectedSavedAlbum.value?.albumName || '' : displayName || '')
+    uploadManager.setNextAlbumDisplayName(isRecentAlbumScreen.value ? selectedRecentAlbum.value?.albumName || '' : isSavedAlbumScreen.value ? selectedSavedAlbum.value?.albumName || '' : displayName || shortcutAlbumName.value || '')
     return Events.Emit('startUpload', { files, bypassLocalRecords: !!bypassLocalRecords })
   },
   onError: error => toast.error('Could not prepare upload', {
@@ -207,7 +217,91 @@ watch(selectedOption, async (newValue) => {
   } else {
     tokenBindingEmail.value = ''
   }
+  void loadHomeAlbums()
 })
+
+// Recent and saved albums shown on the home screen and as drop targets.
+const homeRecentAlbums = ref<RecentAlbum[]>([])
+const homeSavedAlbums = ref<SavedAlbum[]>([])
+const openShortcutKey = ref('')
+const dragItemCount = ref(0)
+let homeAlbumsGeneration = 0
+
+async function loadHomeAlbums() {
+  const account = selectedOption.value
+  const generation = ++homeAlbumsGeneration
+  if (!account) {
+    homeRecentAlbums.value = []
+    homeSavedAlbums.value = []
+    return
+  }
+  try {
+    await ConfigManager.SetSelected(account)
+    const [recent, saved] = await Promise.all([ConfigManager.GetRecentAlbums(), ConfigManager.GetSavedAlbums()])
+    if (generation !== homeAlbumsGeneration || selectedOption.value !== account) return
+    homeRecentAlbums.value = [...recent].sort((a, b) => b.lastUsedAt - a.lastUsedAt)
+    homeSavedAlbums.value = saved
+  } catch (error) {
+    console.warn('Could not load albums for the home screen:', error)
+  }
+}
+
+watch(currentScreen, screen => {
+  if (screen === 'home') void loadHomeAlbums()
+  else openShortcutKey.value = ''
+})
+
+function shortcutName(albumId: string, fallback: string) {
+  return homeSavedAlbums.value.find(album => album.albumId === albumId)?.albumName || fallback || 'Album'
+}
+
+const homeShortcutAlbums = computed<ShortcutAlbum[]>(() => {
+  const items: ShortcutAlbum[] = []
+  const latest = homeRecentAlbums.value[0]
+  if (latest) items.push({ kind: 'recent', albumId: latest.albumId, albumName: shortcutName(latest.albumId, latest.albumName) })
+  for (const album of homeSavedAlbums.value) {
+    if (items.length >= 3) break
+    if (items.some(item => item.albumId === album.albumId)) continue
+    items.push({ kind: 'saved', albumId: album.albumId, albumName: album.albumName || 'Saved album' })
+  }
+  return items
+})
+
+const dropRecentAlbums = computed<ShortcutAlbum[]>(() => homeRecentAlbums.value.slice(0, 3)
+  .map(album => ({ kind: 'recent', albumId: album.albumId, albumName: shortcutName(album.albumId, album.albumName) })))
+const dropSavedAlbums = computed<ShortcutAlbum[]>(() => homeSavedAlbums.value
+  .filter(album => !dropRecentAlbums.value.some(recent => recent.albumId === album.albumId))
+  .slice(0, 3)
+  .map(album => ({ kind: 'saved', albumId: album.albumId, albumName: album.albumName || 'Saved album' })))
+const hasMoreRecentAlbums = computed(() => homeRecentAlbums.value.length > dropRecentAlbums.value.length)
+const hasMoreSavedAlbums = computed(() => homeSavedAlbums.value.length > dropRecentAlbums.value.filter(album => homeSavedAlbums.value.some(saved => saved.albumId === album.albumId)).length + dropSavedAlbums.value.length)
+
+function shortcutKey(album: ShortcutAlbum) {
+  return `${album.kind}:${album.albumId}`
+}
+
+function toggleShortcut(album: ShortcutAlbum) {
+  const key = shortcutKey(album)
+  openShortcutKey.value = openShortcutKey.value === key ? '' : key
+}
+
+async function chooseForShortcut(kind: 'files' | 'folder', album: ShortcutAlbum) {
+  shortcutAlbumName.value = album.albumName
+  try {
+    await selection.chooseRecentAlbum(kind, album.albumId)
+  } finally {
+    shortcutAlbumName.value = ''
+  }
+}
+
+async function startDroppedAlbum(files: string[], album: ShortcutAlbum) {
+  shortcutAlbumName.value = album.albumName
+  try {
+    await selection.startRecentAlbum(files, album.albumId)
+  } finally {
+    shortcutAlbumName.value = ''
+  }
+}
 
 async function reviewLocalRecords(files: string[]): Promise<boolean | null> {
   const settings = await ConfigManager.GetSettings()
@@ -490,7 +584,8 @@ const onDragEnter = (e: DragEvent) => {
     clearTimeout(dragLeaveTimeout)
     dragLeaveTimeout = null
   }
-  
+
+  dragItemCount.value = e.dataTransfer?.items?.length || 0
   isDraggingFiles.value = true
 }
 
@@ -626,6 +721,12 @@ onMounted(() => {
       }
       return
     }
+    if (dropZone?.startsWith('album:')) {
+      const albumId = dropZone.slice('album:'.length)
+      const album = [...dropRecentAlbums.value, ...dropSavedAlbums.value].find(item => item.albumId === albumId)
+      if (album) void startDroppedAlbum(files, album)
+      return
+    }
     if (dropZone === 'recent-album') {
       void openRecentAlbums('drag-drop', files)
       return
@@ -662,40 +763,75 @@ onUnmounted(() => {
     <!-- Drop zones shown when dragging files -->
     <div
       v-if="!uploadState.isUploading && !uploadState.completionVisible && isDraggingFiles && options.length > 0 && !showAlbumInput && !controlsBusy && !isAccountSetupOpen && !isAlbumHistoryOpen && !isUploadRecordsOpen && !isRecentAlbumScreen && !isSavedAlbumScreen"
-      class="grid h-screen w-screen grid-cols-2 gap-3 p-6"
+      class="flex h-screen w-screen flex-col gap-4 p-6 select-none"
       style="--wails-draggable: none"
     >
-      <div
-        v-for="option in uploadModes"
-        :key="option.value"
-        data-file-drop-target
-        :data-drop-zone="option.value"
-        class="flex flex-col items-center justify-center border-2 border-dashed rounded-xl transition-all duration-200 drop-zone p-3"
-        :class="uploadMode === option.value ? 'border-primary bg-primary/10' : 'border-muted-foreground/50'"
-      >
-        <h2 class="text-xl font-semibold select-none text-muted-foreground">
-          {{ option.title }}
-        </h2>
-        <p class="text-sm text-muted-foreground/70 mt-2 select-none text-center px-4">
-          {{ option.description }}
-        </p>
+      <div class="grid min-h-40 flex-1 grid-cols-[2fr_1fr_1fr] gap-3">
+        <div
+          v-for="option in uploadModes"
+          :key="option.value"
+          data-file-drop-target
+          :data-drop-zone="option.value"
+          class="drop-zone flex flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center transition-all duration-200"
+          :class="uploadMode === option.value ? 'border-primary bg-primary/10' : 'border-muted-foreground/50'"
+        >
+          <component :is="modeIcons[option.value]" class="mb-1 size-6 text-muted-foreground" aria-hidden="true" />
+          <h2 class="text-lg font-semibold">{{ option.title }}</h2>
+          <p class="text-sm text-muted-foreground">{{ option.description }}</p>
+        </div>
       </div>
-      <div
-        data-file-drop-target
-        data-drop-zone="recent-album"
-        class="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary/60 p-3 drop-zone"
-      >
-        <h2 class="text-xl font-semibold select-none">Recent Album</h2>
-        <p class="mt-2 text-center text-sm text-muted-foreground select-none">Drop here, then choose a saved album.</p>
+
+      <div v-if="dropRecentAlbums.length" class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Or drop onto a recent album</h3>
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
+          <div
+            v-for="album in dropRecentAlbums"
+            :key="album.albumId"
+            data-file-drop-target
+            :data-drop-zone="`album:${album.albumId}`"
+            class="drop-zone flex min-h-14 min-w-0 items-center gap-2 rounded-lg border-2 border-dashed border-muted-foreground/50 px-3 transition-all duration-200"
+          >
+            <History class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <p class="min-w-0 truncate text-sm font-medium">{{ album.albumName }}</p>
+          </div>
+          <div
+            v-if="hasMoreRecentAlbums"
+            data-file-drop-target
+            data-drop-zone="recent-album"
+            class="drop-zone flex min-h-14 items-center justify-center rounded-lg border-2 border-muted-foreground/30 px-3 transition-all duration-200"
+          >
+            <p class="text-sm text-muted-foreground">More recent albums…</p>
+          </div>
+        </div>
       </div>
-      <div
-        data-file-drop-target
-        data-drop-zone="saved-album"
-        class="col-span-2 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-primary/60 p-3 drop-zone"
-      >
-        <h2 class="text-xl font-semibold select-none">Saved Albums</h2>
-        <p class="mt-2 text-center text-sm text-muted-foreground select-none">Drop here, then choose a saved album.</p>
+
+      <div v-if="dropSavedAlbums.length" class="flex flex-col gap-2">
+        <h3 class="text-xs font-medium uppercase tracking-wide text-muted-foreground">Or drop onto a saved album</h3>
+        <div class="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-2">
+          <div
+            v-for="album in dropSavedAlbums"
+            :key="album.albumId"
+            data-file-drop-target
+            :data-drop-zone="`album:${album.albumId}`"
+            class="drop-zone flex min-h-14 min-w-0 items-center gap-2 rounded-lg border-2 border-dashed border-muted-foreground/50 px-3 transition-all duration-200"
+          >
+            <Star class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <p class="min-w-0 truncate text-sm font-medium">{{ album.albumName }}</p>
+          </div>
+          <div
+            v-if="hasMoreSavedAlbums"
+            data-file-drop-target
+            data-drop-zone="saved-album"
+            class="drop-zone flex min-h-14 items-center justify-center rounded-lg border-2 border-muted-foreground/30 px-3 transition-all duration-200"
+          >
+            <p class="text-sm text-muted-foreground">More saved albums…</p>
+          </div>
+        </div>
       </div>
+
+      <p class="text-center text-sm text-muted-foreground">
+        {{ dragItemCount ? `${dragItemCount} ${dragItemCount === 1 ? 'item' : 'items'}` : 'Files' }} · release over a destination to start
+      </p>
     </div>
 
     <!-- Normal UI (not dragging) -->
@@ -890,20 +1026,81 @@ onUnmounted(() => {
 
         <!-- Normal UI when not dragging -->
         <template v-else>
-          <h1 class="text-xl font-semibold select-none">
-            Upload photos & videos
+          <header class="flex w-full max-w-3xl items-center justify-between gap-3 border-b pb-3">
+            <div class="min-w-0" style="--wails-draggable: none">
+              <GoogleAccountSelect
+                v-model="selectedOption"
+                compact
+                :options="options"
+                :avatars="accountAvatars"
+                :removing-account="removingAccount"
+                :disabled="controlsBusy"
+                @item-removed="removeCredentials"
+                @set-avatar="setAccountAvatar"
+                @remove-avatar="clearAccountAvatar"
+                @add="openAccountSetup"
+              />
+            </div>
+            <nav
+              aria-label="App sections"
+              class="flex shrink-0 items-center gap-0.5"
+              style="--wails-draggable: none"
+            >
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Album history"
+                title="Album history"
+                :disabled="controlsBusy"
+                @click="isAlbumHistoryOpen = true"
+              >
+                <History class="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Saved albums"
+                title="Saved albums"
+                :disabled="controlsBusy || !selectedOption"
+                @click="openSavedAlbums()"
+              >
+                <Star class="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Upload records"
+                title="Upload records"
+                :disabled="controlsBusy || !selectedOption"
+                @click="isUploadRecordsOpen = true"
+              >
+                <ListChecks class="size-4" />
+              </Button>
+              <Sheet v-model:open="isSettingsOpen">
+                <SheetTrigger as-child>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Settings"
+                    title="Settings"
+                    :disabled="controlsBusy"
+                  >
+                    <Settings class="size-4" />
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="bottom" class="max-h-screen overflow-y-auto pb-16">
+                  <TooltipProvider disable-hoverable-content>
+                    <SettingsPanel @background-changed="refreshAppBackground" />
+                  </TooltipProvider>
+                  <DebugLogButton :busy="isExportingLog" @export="exportDebugLog" />
+                </SheetContent>
+              </Sheet>
+            </nav>
+          </header>
+
+          <h1 class="mt-3 text-xl font-semibold select-none">
+            Upload photos and videos
           </h1>
-          <GoogleAccountSelect
-            v-model="selectedOption"
-            :options="options"
-            :avatars="accountAvatars"
-            :removing-account="removingAccount"
-            :disabled="controlsBusy"
-            @item-removed="removeCredentials"
-            @set-avatar="setAccountAvatar"
-            @remove-avatar="clearAccountAvatar"
-            @add="openAccountSetup"
-          />
           <div
             v-if="tokenBindingEmail"
             class="w-full max-w-xs border rounded-lg p-3 flex flex-col gap-3"
@@ -922,52 +1119,38 @@ onUnmounted(() => {
           </div>
 
           <fieldset
-            class="mt-3 w-full max-w-3xl"
+            class="w-full max-w-md"
             :disabled="controlsBusy"
             style="--wails-draggable: none"
           >
-            <legend class="mb-2 text-xs font-medium text-muted-foreground">
-              Upload mode
-            </legend>
-            <div class="grid grid-cols-2 gap-2">
+            <legend class="sr-only">Upload destination</legend>
+            <div class="grid grid-cols-3 gap-1 rounded-lg border p-1">
               <label
                 v-for="option in uploadModes"
                 :key="option.value"
-                class="flex items-center gap-3 rounded-lg border p-3 cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-ring"
-                :class="uploadMode === option.value ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted/50'"
+                class="flex cursor-pointer flex-col items-center rounded-md px-2 py-1.5 text-center transition-colors focus-within:ring-2 focus-within:ring-ring"
+                :class="uploadMode === option.value ? 'bg-primary/15 text-foreground ring-1 ring-primary/60' : 'text-muted-foreground hover:bg-muted/50'"
               >
                 <input
                   v-model="uploadMode"
                   type="radio"
                   name="upload-mode"
                   :value="option.value"
-                  class="size-4 shrink-0 accent-primary"
+                  class="sr-only"
                 >
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">{{ option.title }}</span>
-                  <span class="block text-xs text-muted-foreground mt-0.5">{{ option.description }}</span>
-                </span>
+                <span class="text-sm font-medium">{{ option.title }}</span>
+                <span class="text-[11px] leading-tight">{{ option.description }}</span>
               </label>
-              <button
-                type="button"
-                class="flex items-center gap-3 rounded-lg border border-primary/50 p-3 text-left transition-colors hover:bg-primary/10"
-                :disabled="controlsBusy || !selectedOption"
-                @click="openRecentAlbums('normal')"
-              >
-                <span class="size-4 shrink-0 rounded-full border-2 border-primary" />
-                <span class="min-w-0">
-                  <span class="block text-sm font-medium">Recent Album</span>
-                  <span class="block text-xs text-muted-foreground mt-0.5">Quickly upload to a recently used album.</span>
-                </span>
-              </button>
             </div>
           </fieldset>
 
           <div
-            class="w-full max-w-3xl flex flex-col gap-2"
+            class="flex w-full max-w-md flex-col items-center gap-3 rounded-xl border-2 border-dashed border-muted-foreground/40 px-4 py-7 text-center"
             style="--wails-draggable: none"
           >
-            <div class="grid grid-cols-2 gap-2 md:mx-auto md:w-full md:max-w-md">
+            <CloudUpload class="size-7 text-muted-foreground" aria-hidden="true" />
+            <p class="text-sm text-muted-foreground select-none">Drop photos or folders here, or</p>
+            <div class="grid w-full max-w-xs grid-cols-2 gap-2">
               <Button
                 :disabled="controlsBusy || !selectedOption"
                 @click="selection.choose('files')"
@@ -985,44 +1168,115 @@ onUnmounted(() => {
               </Button>
             </div>
             <p
-              class="text-xs text-muted-foreground text-center"
+              class="text-xs text-muted-foreground"
               role="status"
             >
-              {{ selection.starting.value ? 'Starting upload…' : selectionBusy ? 'Preparing selection…' : uploadMode === 'album' ? 'Choose files or a folder, then name your album.' : uploadMode === 'auto-album' ? 'Choose files or folders, then review before uploading.' : 'Google Photos library · No album. Choosing files starts uploading.' }}
-            </p>
-            <p class="text-xs text-muted-foreground text-center">
-              Subfolders follow Settings → Recursive Directory Upload.
-              Drag & drop shows all four destinations. Drop onto the one you want.
+              {{ selection.starting.value ? 'Starting upload…' : selectionBusy ? 'Preparing selection…' : uploadMode === 'album' ? 'You name the album after choosing.' : uploadMode === 'auto-album' ? 'Each folder becomes an album. You review before upload.' : 'Uploads start right away, with no album.' }}
             </p>
           </div>
+          <p class="text-xs text-muted-foreground select-none">
+            Subfolders are included when Settings → Recursive Directory Upload is on.
+          </p>
 
-          <Sheet v-model:open="isSettingsOpen">
-            <SheetTrigger as-child>
-              <Button
-                variant="outline"
-                class="cursor-pointer select-none"
-                :disabled="controlsBusy"
-              >
-                Settings
-              </Button>
-            </SheetTrigger>
-            <SheetContent side="bottom" class="max-h-screen overflow-y-auto pb-16">
-              <TooltipProvider disable-hoverable-content>
-                <SettingsPanel @background-changed="refreshAppBackground" />
-              </TooltipProvider>
-              <DebugLogButton :busy="isExportingLog" @export="exportDebugLog" />
-            </SheetContent>
-          </Sheet>
-          <Button
-            variant="outline"
-            class="cursor-pointer select-none"
-            :disabled="controlsBusy"
-            @click="isAlbumHistoryOpen = true"
+          <section
+            v-if="selectedOption"
+            class="w-full max-w-md"
+            aria-labelledby="existing-albums-heading"
+            style="--wails-draggable: none"
           >
-            Album History
-          </Button>
-          <Button variant="outline" class="cursor-pointer select-none" :disabled="controlsBusy || !selectedOption" @click="openSavedAlbums()">Saved Albums</Button>
-          <Button variant="outline" class="cursor-pointer select-none" :disabled="controlsBusy || !selectedOption" @click="isUploadRecordsOpen = true">Upload Records</Button>
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <h2
+                id="existing-albums-heading"
+                class="text-xs font-medium uppercase tracking-wide text-muted-foreground"
+              >
+                Upload to an existing album
+              </h2>
+              <div class="flex items-center gap-3 text-xs">
+                <button
+                  type="button"
+                  class="text-primary hover:underline disabled:opacity-50"
+                  :disabled="controlsBusy"
+                  @click="openRecentAlbums('normal')"
+                >
+                  All recent
+                </button>
+                <button
+                  type="button"
+                  class="text-primary hover:underline disabled:opacity-50"
+                  :disabled="controlsBusy"
+                  @click="openSavedAlbums()"
+                >
+                  All saved
+                </button>
+              </div>
+            </div>
+            <ul
+              v-if="homeShortcutAlbums.length"
+              class="divide-y rounded-lg border"
+            >
+              <li
+                v-for="album in homeShortcutAlbums"
+                :key="shortcutKey(album)"
+                class="flex flex-col gap-2 px-3 py-2"
+              >
+                <div class="flex items-center gap-2">
+                  <History
+                    v-if="album.kind === 'recent'"
+                    class="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Star
+                    v-else
+                    class="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <span class="shrink-0 text-xs text-muted-foreground">{{ album.kind === 'recent' ? 'Recent' : 'Saved' }}</span>
+                  <span
+                    class="min-w-0 flex-1 truncate text-sm"
+                    :title="album.albumName"
+                  >{{ album.albumName }}</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    :aria-expanded="openShortcutKey === shortcutKey(album)"
+                    :aria-label="`Upload to ${album.albumName}`"
+                    :disabled="controlsBusy"
+                    @click="toggleShortcut(album)"
+                  >
+                    {{ openShortcutKey === shortcutKey(album) ? 'Close' : 'Use' }}
+                  </Button>
+                </div>
+                <div
+                  v-if="openShortcutKey === shortcutKey(album)"
+                  class="grid grid-cols-2 gap-2 pb-1"
+                >
+                  <Button
+                    size="sm"
+                    :disabled="controlsBusy"
+                    @click="chooseForShortcut('files', album)"
+                  >
+                    <Files class="size-4" />
+                    Choose files
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    :disabled="controlsBusy"
+                    @click="chooseForShortcut('folder', album)"
+                  >
+                    <FolderOpen class="size-4" />
+                    Choose folder
+                  </Button>
+                </div>
+              </li>
+            </ul>
+            <p
+              v-else
+              class="rounded-lg border px-3 py-3 text-xs text-muted-foreground"
+            >
+              Albums you upload to, or save, show up here for one-click uploads.
+            </p>
+          </section>
 
         </template>
       </template>

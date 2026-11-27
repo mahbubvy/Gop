@@ -8,9 +8,9 @@ function isAlbumIdentifier(value: string): boolean {
 export type UploadMode = 'regular' | 'album' | 'auto-album'
 
 export const uploadModes: { value: UploadMode; title: string; description: string }[] = [
-  { value: 'regular', title: 'Upload Only', description: 'Upload without adding to an album.' },
-  { value: 'album', title: 'New album', description: 'Choose files, then name the album.' },
-  { value: 'auto-album', title: 'Auto Album', description: 'Create albums using each file’s folder name.' },
+  { value: 'regular', title: 'Library', description: 'No album' },
+  { value: 'album', title: 'New album', description: 'Name it next' },
+  { value: 'auto-album', title: 'Auto albums', description: 'One album per folder' },
 ]
 
 interface UploadSelectionDependencies {
