@@ -674,56 +674,101 @@ onMounted(async () => {
 // Global drag event handlers to detect file dragging
 let dragLeaveTimeout: ReturnType<typeof setTimeout> | null = null
 
-const onDragEnter = (e: DragEvent) => {
-  if (!e.dataTransfer?.types.includes('Files')) return
-  
-  // Clear any pending drag leave timeout
+let dragCounter = 0
+
+function cancelDragLeaveTimeout() {
   if (dragLeaveTimeout) {
     clearTimeout(dragLeaveTimeout)
     dragLeaveTimeout = null
   }
+}
 
-  dragItemCount.value = e.dataTransfer?.items?.length || 0
+function clearDragState() {
+  dragCounter = 0
+  cancelDragLeaveTimeout()
+  isDraggingFiles.value = false
+}
+
+function scheduleClearDragState(delayMs: number, checkCounter = false) {
+  cancelDragLeaveTimeout()
+  dragLeaveTimeout = setTimeout(() => {
+    dragLeaveTimeout = null
+    if (!checkCounter || dragCounter === 0) clearDragState()
+  }, delayMs)
+}
+
+// WebKitGTK (Linux) reports dragged files as text/uri-list, not 'Files'.
+function isFileTransfer(dt: DataTransfer | null): boolean {
+  if (!dt?.types) return false
+  return dt.types.includes('Files') || dt.types.includes('text/uri-list') || dt.types.includes('x-special/gnome-copied-files')
+}
+
+// Linux can deliver file:// URIs (e.g. from portable drives); turn them into plain paths.
+function normalizeDroppedPath(p: string): string {
+  let res = p.trim()
+  if (res.startsWith('file://')) {
+    res = res.slice(7)
+    if (res.startsWith('localhost/')) res = res.slice(9)
+  }
+  try {
+    res = decodeURIComponent(res)
+  } catch {
+    // keep the raw string if it is not valid URI encoding
+  }
+  return res
+}
+
+const onDragEnter = (e: DragEvent) => {
+  if (!isFileTransfer(e.dataTransfer)) return
+  dragCounter++
+  cancelDragLeaveTimeout()
+  const count = e.dataTransfer?.items?.length || 0
+  if (count) dragItemCount.value = count
   isDraggingFiles.value = true
 }
 
 const onDragOver = (e: DragEvent) => {
-  if (!e.dataTransfer?.types.includes('Files')) return
+  if (!isFileTransfer(e.dataTransfer)) return
   e.preventDefault()
-  
-  // Clear any pending drag leave timeout - we're still dragging
-  if (dragLeaveTimeout) {
-    clearTimeout(dragLeaveTimeout)
-    dragLeaveTimeout = null
-  }
+  cancelDragLeaveTimeout()
+  if (!isDraggingFiles.value) isDraggingFiles.value = true
 }
 
 const onDragLeave = (e: DragEvent) => {
-  if (!e.dataTransfer?.types.includes('Files')) return
-  
-  // Use timeout to detect if we've truly left the window
-  // dragover will cancel this if we're still in the window
-  if (dragLeaveTimeout) {
-    clearTimeout(dragLeaveTimeout)
-  }
-  dragLeaveTimeout = setTimeout(() => {
-    isDraggingFiles.value = false
-    dragLeaveTimeout = null
-  }, 50)
+  if (!isDraggingFiles.value) return
+  dragCounter = Math.max(0, dragCounter - 1)
+  // WebKitGTK may clear dataTransfer on leave/cancel, so don't gate on its types here.
+  const isLeavingWindow = !e.relatedTarget ||
+    e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight
+  if (isLeavingWindow) dragCounter = 0
+  scheduleClearDragState(120, true)
 }
 
 const onDrop = () => {
-  // Clear any pending timeout
-  if (dragLeaveTimeout) {
-    clearTimeout(dragLeaveTimeout)
-    dragLeaveTimeout = null
-  }
-  
-  // Delay resetting isDraggingFiles to allow Wails to process the drop target
-  // before Vue re-renders and hides the drop zones
-  setTimeout(() => {
-    isDraggingFiles.value = false
-  }, 100)
+  dragCounter = 0
+  // Keep the drop zones mounted briefly so Wails can resolve the drop target.
+  scheduleClearDragState(150)
+}
+
+// During a real drag, pointer events don't fire; if they do, the drag was cancelled.
+const onPointerMove = (e: PointerEvent) => {
+  if (isDraggingFiles.value && e.buttons === 0 && !dragLeaveTimeout) scheduleClearDragState(120)
+}
+const onPointerDown = () => {
+  if (isDraggingFiles.value) clearDragState()
+}
+const onDragKeyDown = (e: KeyboardEvent) => {
+  if (e.key === 'Escape' && isDraggingFiles.value) clearDragState()
+}
+const onWindowBlur = () => {
+  if (isDraggingFiles.value) clearDragState()
+}
+
+interface WailsInternalBridge {
+  handleDragEnter?: () => void
+  handleDragOver?: (x: number, y: number) => void
+  handleDragLeave?: () => void
+  handlePlatformFileDrop?: (filenames: string[], x: number, y: number) => void
 }
 
 // Handle album error event
@@ -786,18 +831,66 @@ async function exportDebugLog() {
 }
 
 let unsubscribeFilesDropped: (() => void) | undefined
+let restoreWailsDragBridge: (() => void) | undefined
 
 onMounted(() => {
   document.addEventListener('dragenter', onDragEnter)
   document.addEventListener('dragleave', onDragLeave)
   document.addEventListener('dragover', onDragOver)
   document.addEventListener('drop', onDrop)
+  document.addEventListener('dragend', clearDragState)
+  window.addEventListener('pointermove', onPointerMove)
+  window.addEventListener('pointerdown', onPointerDown)
+  window.addEventListener('keydown', onDragKeyDown)
+  window.addEventListener('blur', onWindowBlur)
   window.addEventListener('albumError', albumErrorHandler)
   window.addEventListener('uploadError', uploadErrorHandler)
 
+  // On Linux the native drag goes through Wails' own handlers and the DOM drag
+  // events may never fire, so hook them to show the drop overlay.
+  const wailsBridge = (window as unknown as { _wails?: WailsInternalBridge })._wails
+  if (wailsBridge) {
+    const origEnter = wailsBridge.handleDragEnter
+    const origOver = wailsBridge.handleDragOver
+    const origLeave = wailsBridge.handleDragLeave
+    const origDrop = wailsBridge.handlePlatformFileDrop
+    wailsBridge.handleDragEnter = () => {
+      cancelDragLeaveTimeout()
+      isDraggingFiles.value = true
+      origEnter?.()
+    }
+    wailsBridge.handleDragOver = (x: number, y: number) => {
+      cancelDragLeaveTimeout()
+      const wasDragging = isDraggingFiles.value
+      isDraggingFiles.value = true
+      origOver?.(x, y)
+      // The overlay mounts on the next tick; re-run so Wails can find the zone under the pointer.
+      if (!wasDragging) void nextTick(() => origOver?.(x, y))
+    }
+    wailsBridge.handleDragLeave = () => {
+      origLeave?.()
+      scheduleClearDragState(150)
+    }
+    wailsBridge.handlePlatformFileDrop = (filenames: string[], x: number, y: number) => {
+      cancelDragLeaveTimeout()
+      try {
+        origDrop?.(filenames, x, y)
+      } finally {
+        clearDragState()
+      }
+    }
+    restoreWailsDragBridge = () => {
+      wailsBridge.handleDragEnter = origEnter
+      wailsBridge.handleDragOver = origOver
+      wailsBridge.handleDragLeave = origLeave
+      wailsBridge.handlePlatformFileDrop = origDrop
+    }
+  }
+
   // Listen for files-dropped event from backend
-  unsubscribeFilesDropped = Events.On('files-dropped', (event: { data: { files: string[]; dropZone: string } }) => {
-    const { files, dropZone } = event.data
+  unsubscribeFilesDropped = Events.On('files-dropped', async (event: { data: { files: string[]; dropZone: string } }) => {
+    const files = (event.data?.files || []).map(normalizeDroppedPath).filter(Boolean)
+    const dropZone = event.data?.dropZone
     if (controlsBusy.value || isAccountSetupOpen.value || uploadState.isUploading || uploadState.completionVisible || isAlbumHistoryOpen.value || isUploadRecordsOpen.value || recordReviewOpen.value) return
     if (isRecentAlbumScreen.value) {
       if (selectedRecentAlbum.value) {
@@ -810,6 +903,21 @@ onMounted(() => {
       return
     }
     if (isSavedAlbumScreen.value) {
+      // Dropped straight onto a card in the Saved list.
+      if (dropZone?.startsWith('saved-album:')) {
+        const targetId = dropZone.slice('saved-album:'.length)
+        if (!savedAlbums.value.some(item => item.albumId === targetId)) {
+          savedAlbums.value = await ConfigManager.GetSavedAlbums()
+        }
+        const target = savedAlbums.value.find(item => item.albumId === targetId)
+        if (target) {
+          selectedSavedAlbum.value = target
+          uploadManager.setNextAlbumDisplayName(target.albumName)
+          await selection.startRecentAlbum(files, target.albumId)
+          if (uploadState.isUploading) closeSavedAlbums()
+          return
+        }
+      }
       if (selectedSavedAlbum.value) {
         uploadManager.setNextAlbumDisplayName(selectedSavedAlbum.value.albumName)
         void selection.startRecentAlbum(files, selectedSavedAlbum.value.albumId)
@@ -845,6 +953,12 @@ onUnmounted(() => {
   document.removeEventListener('dragleave', onDragLeave)
   document.removeEventListener('dragover', onDragOver)
   document.removeEventListener('drop', onDrop)
+  document.removeEventListener('dragend', clearDragState)
+  window.removeEventListener('pointermove', onPointerMove)
+  window.removeEventListener('pointerdown', onPointerDown)
+  window.removeEventListener('keydown', onDragKeyDown)
+  window.removeEventListener('blur', onWindowBlur)
+  restoreWailsDragBridge?.()
   window.removeEventListener('albumError', albumErrorHandler)
   window.removeEventListener('uploadError', uploadErrorHandler)
   if (dragLeaveTimeout) {

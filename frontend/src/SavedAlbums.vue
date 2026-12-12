@@ -198,7 +198,9 @@ onMounted(load)
     <div
       v-for="album in visibleAlbums"
       :key="album.albumId"
-      class="space-y-2 rounded-lg border p-3 transition-colors"
+      data-file-drop-target
+      :data-drop-zone="`saved-album:${album.albumId}`"
+      class="drop-zone space-y-2 rounded-lg border p-3 transition-colors"
       :class="selectedAlbumId === album.albumId ? 'border-emerald-500 bg-emerald-500/15 ring-1 ring-emerald-500/40' : 'border-border'"
     >
       <div class="flex flex-wrap items-center gap-2">
